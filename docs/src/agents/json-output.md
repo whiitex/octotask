@@ -15,7 +15,7 @@ Every command of `octok` accepts `--json`, before or after the command.
   A setting left out takes its default.
 - **Failures are documents too:** an `error` document on stdout, and an exit code other than 0.
 - **No secrets:** untracked files are only named, and no document about a repository holds its `run` or `setup` command.
-  `octok up` shows them only in the lines it prints before running each one.
+  `octok up` shows them only in the lines it prints before running each one, which [its logs](../commands/logs.md) keep.
 - **`--help`, `--version` and `octok help`** print text; `octok help` does not take `--json`.
 
 ## Names used in every document
@@ -38,7 +38,7 @@ The same with and without `--json`.
 | 0 | Done. | |
 | 1 | Another error: git or `gh` failed, a file cannot be read. | Read `error.message`. |
 | 2 | The command is not written the way `octok` takes it: an unknown option, an invalid name, no project given. | Fix the command. |
-| 3 | Something it names is not there: a project, repository, branch, workspace, run command or page of the documentation. | Check the name with `octok status --json`, or the page with `octok docs --json`. |
+| 3 | Something it names is not there: a project, repository, branch, workspace, run command, saved run or page of the documentation. | Check the name with `octok status --json`, or the page with `octok docs --json`. |
 | 4 | Refused, because it would lose work that exists nowhere else. | Commit and push, or ask the user. Never add `--force` on your own. |
 | 5 | Refused, because it conflicts with what exists: already there, in use, or no longer applies. | Read `error.code`. |
 | 6 | At least one repository failed, in a command that goes through them one by one. The document is the normal one, with an `error` in each failed entry. | Read `repos`. |
@@ -84,6 +84,8 @@ The same with and without `--json`.
 | `nothing_to_run` | 3 | `workspace` |
 | `no_run_command` | 3 | `repo` |
 | `no_worktree` | 3 | `repo`, `workspace` |
+| `no_runs` | 3 | `workspace`, `repo` |
+| `run_not_found` | 3 | `workspace`, `run` |
 | `undefined_variable` | 3 | `repo`, `name`, `variable` |
 | `dev_file_not_found` | 3 | `file` |
 | `topic_not_found` | 3 | `topic` |
@@ -241,22 +243,47 @@ The same with and without `--json`.
 One document per line, until every repository has ended.
 
 ```json
-{"schema":1,"event":"started","project":"shop","workspace":"feat-login","repos":["shop-frontend","shop-backend"]}
-{"schema":1,"event":"output","repo":"shop-backend","line":"$ PORT=9005 uv run main.py"}
+{"schema":1,"event":"started","project":"shop","workspace":"feat-login","repos":["shop-frontend","shop-backend"],"logs":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
+{"schema":1,"event":"output","repo":"shop-backend","line":"$ uv run main.py"}
 {"schema":1,"event":"output","repo":"shop-backend","line":"Uvicorn running on http://0.0.0.0:9005"}
-{"schema":1,"event":"exited","repo":"shop-backend","code":0,"signal":null}
+{"schema":1,"event":"exited","repo":"shop-backend","code":0,"signal":null,"outcome":"succeeded"}
 ```
 
 | `event` | Meaning |
 |---|---|
-| `started` | The first line. `repos` are the keys of the repositories that were started. |
+| `started` | The first line. `repos` are the keys of the repositories that were started, and `logs` is the [run folder](../commands/logs.md). |
 | `output` | One line that the repository printed, on stdout or stderr. A `line` that starts with `$ ` is a command that `octok` runs. |
 | `exited` | The commands of the repository ended. |
+| `warning` | The run folder could not be written, and is not written again: `message` says why. The commands go on. |
 
 - **`code`** of `exited` is the exit code of the command; a command a signal ended has 128 plus the signal number, 143 after a stop.
 - **`signal`** is `null`, except when the shell running the commands was killed itself: `code` is then `null`, and `signal` is 9 for commands still running 10 seconds after a stop.
+- **`outcome`** of `exited` is `succeeded` (status 0), `failed` (another status), `stopped` (ended after a stop) or `killed` (still running 10 seconds after a stop).
 - **A failed setup** ends its repository: `exited` has its code, and the run command does not start.
 - **A failure before anything starts** prints one failure document instead.
+
+### `octok logs`
+
+```json
+{"schema":1,"run":"20261129-153012","project":"shop","workspace":"feat-login","started":"2026-11-29T15:30:12+01:00","stopped":null,"ended":"2026-11-29T15:30:14+01:00","repos":[{"key":"shop-backend","alias":"backend","location":null,"branch":"feat/login","commit":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","ended":"2026-11-29T15:30:14+01:00","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/terminal.log"}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
+```
+
+| Field | Meaning |
+|---|---|
+| `run` | The id of the run, the name of its folder. |
+| `started`, `ended` | When the run started and ended, with the local offset; `ended` is `null` until every repository has ended. |
+| `stopped` | When a stop was asked, or `null`. |
+| `state` | `running` while `octok up` runs, `ended`, or `interrupted` when `octok up` was killed before the end. |
+| `path` | The run folder. |
+| `repos` | The repositories the run started; with `<repo>`, that one only. |
+| `repos[].location` | `null` on this machine, else the host. |
+| `repos[].branch` | The branch at the start, `null` on a detached HEAD. |
+| `repos[].commit` | The full hash of the commit at the start. |
+| `repos[].ended`, `outcome`, `code`, `signal` | How the repository ended, as in `exited` of [`octok up`](#octok-up); all `null` until it ends. |
+| `repos[].terminal` | The file of what the repository printed: the document never holds a log. |
+
+- **`no_runs`** (3): the workspace has no run, or none that started `repo`, which is then not `null`.
+- **`run_not_found`** (3): no run of the workspace has the id `run`.
 
 ### `octok docs`
 

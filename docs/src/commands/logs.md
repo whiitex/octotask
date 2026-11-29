@@ -1,0 +1,173 @@
+# Logs
+
+How `octok logs` shows how each repository ended in a run of `octok up`, and what it printed.
+
+## How to use it
+
+1. Start the workspace with [`octok up`](up.md): every run is saved, and its first line is `logs: <run folder>`.
+2. Once it has ended, or while it runs, see how each repository ended with `octok logs`, from any folder inside the workspace, or with `octok logs --branch <branch>` from anywhere.
+3. Print what one repository printed with `octok logs <repo>`.
+4. Read an older run with `octok logs --run <id>`, where `<id>` is the name of its folder.
+
+## Options
+
+| Command | What it does |
+|---|---|
+| `octok logs` | Prints one line per repository of the last run, with how it ended and its terminal log, then the run folder. |
+| `octok logs <repo>` | Prints the terminal log of the repository, from the last run that started it. |
+| `... -b <branch>` | Reads the workspace of that branch, from anywhere. |
+| `... --run <id>` | Reads the run `<id>` instead of the last one. |
+| `... --json` | Prints the run as one document: see [JSON output](../agents/json-output.md#octok-logs). |
+
+## Rules
+
+- **Run folder:** each `octok up` writes `~/.octotask/logs/<project>/<workspace>/<run>/`, or the same under `OCTOTASK_HOME`.
+  It is on the machine that runs `octok up`, also for a repository on [another machine](locations.md).
+- **Files:** `run.json` is the summary of the run, and `run.lock` is held while it runs.
+  `repos/<repo key>/terminal.log` is what the repository printed, as it is, with the `$ <command>` lines and a last line that says how it ended.
+  `timeline.log` has every line of every repository in the order they came, as `HH:MM:SS.mmm <repo> | <line>`.
+- **Run id:** the local date and time of the start, `YYYYMMDD-HHMMSS`, with `-2`, `-3` and so on for runs started in the same second.
+  `latest` is a link to the last run started.
+- **Ten runs** of a workspace are kept: each `octok up` deletes the older ones, but never a run still going.
+  Two `octok up` at once on one workspace each write their own run.
+- **How it ended:** `succeeded`, `failed (exit code <N>)`, `failed (signal <N>)`, `stopped` after a stop such as `Ctrl-C`, or `killed` when still running 10 seconds after the stop.
+  `running` is a repository of a run still going, and `interrupted` one that had not ended when `octok up` itself was killed.
+- **One repository:** `octok logs <repo>` reads the last run that started it, which is older than the last run when that one did not start it.
+- **Never saved:** env values, and the text of the `setup` and `run` commands outside the `$` lines of `terminal.log`.
+  `run.json` and the document of `octok logs` hold neither, and never a log.
+- **Secrets:** a log holds whatever a command printed, secrets included.
+  It stays on this machine, outside the checkouts, and goes away with the workspace in [`octok rm`](workspaces.md) and with the project in [`octok project rm`](project.md).
+- **Write errors:** when the run folder cannot be created, nothing starts.
+  When a later write fails, `octok up` prints `warning: <path>: <reason>` and the commands go on, no longer saved.
+  `octok logs` then shows the run as `interrupted`.
+
+| Exit code | When |
+|---|---|
+| 0 | The run was shown. |
+| 2 | Not inside a workspace and no `--branch`. |
+| 3 | Unknown repository, no run of the workspace or none that started the repository, or no run with that id. |
+
+## Example: read the last run
+
+The backend fails:
+
+```console
+$ octok project init shop
+created project `shop` (base: staging) at /Users/you/.octotask/projects/shop.yaml
+`shop` is now the default project
+$ octok repo add git@github.com:acme/shop-frontend.git --alias frontend
+added `shop-frontend (frontend)` to shop: git@github.com:acme/shop-frontend.git
+$ octok repo add git@github.com:acme/shop-backend.git --alias backend
+added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
+$ octok repo set frontend --run 'echo built'
+updated `shop-frontend (frontend)` in shop
+$ octok repo set backend --run 'echo listening; exit 2'
+updated `shop-backend (backend)` in shop
+$ cd "$(octok branch feat/cart)"
+created workspace `feat-cart` in shop
+$ octok up backend
+logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
+backend | $ echo listening; exit 2
+backend | listening
+backend | ended (exit status: 2)
+$ octok logs
+backend  failed (exit code 2)  /Users/you/.octotask/logs/shop/feat-cart/[..]/repos/shop-backend/terminal.log
+/Users/you/.octotask/logs/shop/feat-cart/[..]
+```
+
+`octok logs backend` then prints the terminal log of the backend, the `$` line first:
+
+```text
+$ echo listening; exit 2
+listening
+ended (exit status: 2)
+```
+
+## Example: a repository of an older run
+
+The last run starts only the frontend, so `octok logs backend` reads the run before it:
+
+```console
+$ octok up frontend
+logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
+frontend | $ echo built
+frontend | built
+frontend | ended (exit status: 0)
+$ octok logs
+frontend  succeeded  /Users/you/.octotask/logs/shop/feat-cart/[..]/repos/shop-frontend/terminal.log
+/Users/you/.octotask/logs/shop/feat-cart/[..]
+$ octok logs backend | tail -n 1
+ended (exit status: 2)
+```
+
+## Example: the run folder
+
+```console
+$ ls "$OCTOTASK_HOME/logs/shop/feat-cart"
+[..]
+[..]
+latest
+$ cd "$OCTOTASK_HOME/logs/shop/feat-cart/latest"
+$ ls
+repos
+run.json
+run.lock
+timeline.log
+$ ls repos
+shop-frontend
+$ cat timeline.log
+[..] frontend | $ echo built
+[..] frontend | built
+[..] frontend | ended (exit status: 0)
+$ cd "$OCTOTASK_HOME/workspaces/shop/feat-cart"
+```
+
+## Example: for an agent
+
+```console
+$ octok up backend --json
+{"schema":1,"event":"started","project":"shop","workspace":"feat-cart","repos":["shop-backend"],"logs":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
+{"schema":1,"event":"output","repo":"shop-backend","line":"$ echo listening; exit 2"}
+{"schema":1,"event":"output","repo":"shop-backend","line":"listening"}
+{"schema":1,"event":"exited","repo":"shop-backend","code":2,"signal":null,"outcome":"failed"}
+$ octok logs --json
+{"schema":1,"run":"[..]","project":"shop","workspace":"feat-cart","started":"[..]","stopped":null,"ended":"[..]","repos":[{"key":"shop-backend","alias":"backend","location":null,"branch":"feat/cart","commit":"de0859773f10821a8ae2ee138dc2bd158b53fd46","ended":"[..]","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/[..]/repos/shop-backend/terminal.log"}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
+```
+
+## Example: what is refused
+
+```console
+$ octok logs --run nope
+error: workspace `feat-cart` has no run `nope`
+$ octok branch feat/new
+created workspace `feat-new` in shop
+/Users/you/.octotask/workspaces/shop/feat-new
+$ octok logs --branch feat/new
+error: workspace `feat-new` has no run: start one with `octok up`
+$ octok up frontend --branch feat/new
+logs: /Users/you/.octotask/logs/shop/feat-new/[..]
+frontend | $ echo built
+frontend | built
+frontend | ended (exit status: 0)
+$ octok logs backend --branch feat/new
+error: workspace `feat-new` has no run of repo `shop-backend`: start one with `octok up`
+$ cd /
+$ octok logs
+error: not inside a workspace: pass its branch, as in `octok logs --branch <branch>`
+```
+
+## Example: remove the logs
+
+```console
+$ octok rm feat/new
+removed workspace `feat-new` from shop
+$ ls "$OCTOTASK_HOME/logs/shop"
+feat-cart
+```
+
+## Related pages
+
+- [Running](up.md), for `octok up`.
+- [Workspaces](workspaces.md), for the workspace a command reads.
+- [JSON output](../agents/json-output.md#octok-logs), for the document.
+- [Troubleshooting](../troubleshooting.md#running).

@@ -99,7 +99,7 @@ sudo rm /usr/local/bin/octok
 
 ## The data folder
 
-`octok` keeps everything it manages under `~/.octotask`: the projects, the clones, the workspaces and the dev changes.
+`octok` keeps everything it manages under `~/.octotask`: the projects, the clones, the workspaces, the dev changes and the logs.
 Set `OCTOTASK_HOME` to use another folder:
 
 ```sh
