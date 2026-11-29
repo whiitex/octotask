@@ -34,6 +34,12 @@ pub(crate) fn to_yaml<T: Serialize>(value: &T, path: &Path) -> Result<String> {
 }
 
 pub(crate) fn write_atomic(path: &Path, contents: &str) -> Result<()> {
+    create_parent(path)?;
+    write_atomic_in_existing_dir(path, contents)
+}
+
+/// Like `write_atomic`, but fails when the folder of `path` is gone instead of creating it again.
+pub(crate) fn write_atomic_in_existing_dir(path: &Path, contents: &str) -> Result<()> {
     let tmp = write_temp(path, contents)?;
     fs::rename(&tmp, path).map_err(|source| {
         let _ = fs::remove_file(&tmp);
@@ -46,6 +52,7 @@ pub(crate) fn write_atomic(path: &Path, contents: &str) -> Result<()> {
 
 /// Creates `path` atomically, failing with `AlreadyExists` instead of overwriting.
 pub(crate) fn write_new(path: &Path, contents: &str) -> Result<()> {
+    create_parent(path)?;
     let tmp = write_temp(path, contents)?;
     let linked = fs::hard_link(&tmp, path);
     let _ = fs::remove_file(&tmp);
@@ -90,7 +97,6 @@ fn write_temp(path: &Path, contents: &str) -> Result<PathBuf> {
         source,
     };
     let dir = path.parent().expect("config paths always have a parent");
-    fs::create_dir_all(dir).map_err(io)?;
     let file_name = path
         .file_name()
         .expect("config paths always have a file name");
@@ -101,4 +107,12 @@ fn write_temp(path: &Path, contents: &str) -> Result<PathBuf> {
     ));
     fs::write(&tmp, contents).map_err(io)?;
     Ok(tmp)
+}
+
+fn create_parent(path: &Path) -> Result<()> {
+    let dir = path.parent().expect("config paths always have a parent");
+    fs::create_dir_all(dir).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }

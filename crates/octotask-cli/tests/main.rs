@@ -2635,16 +2635,49 @@ fn up_uses_the_workspace_of_the_current_directory_and_fails_with_a_command() {
         .success();
     env.octok(&["branch", "feat/login"]).assert().success();
 
-    env.octok(&["up"])
+    let out = env
+        .octok(&["up"])
         .current_dir(env.workspace_dir("feat-login").join("frontend"))
-        .assert()
-        .code(1)
-        .stderr("frontend | ended (exit status: 3)\n");
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let (logs, ended) = stderr.split_once('\n').unwrap();
+    let workspace_logs = env.dir.path().join("logs/deeptree/feat-login");
+    assert!(
+        logs.starts_with(&format!("logs: {}/", workspace_logs.display())),
+        "{stderr}"
+    );
+    assert_eq!(ended, "frontend | ended (exit status: 3)\n");
     env.octok(&["up"])
         .current_dir(env.dir.path())
         .assert()
         .code(2)
         .stderr(predicate::str::contains("octok up --branch <branch>"));
+}
+
+#[test]
+fn up_says_where_its_logs_are() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["repo", "set", "frontend", "--run", "echo hello"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    let out = env
+        .octok(&["up", "--branch", "feat/login"])
+        .output()
+        .unwrap();
+
+    assert!(out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let logs = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("logs: "))
+        .unwrap_or_else(|| panic!("no logs line: {stderr}"));
+    let workspace_logs = env.dir.path().join("logs/deeptree/feat-login");
+    assert_eq!(Path::new(logs).parent(), Some(workspace_logs.as_path()));
+    assert!(Path::new(logs).join("run.json").is_file(), "{logs}");
 }
 
 #[test]
@@ -4072,13 +4105,17 @@ fn up_json_prints_one_event_per_line() {
         .output()
         .unwrap();
 
-    let events: Vec<serde_json::Value> = String::from_utf8(out.stdout)
+    let mut events: Vec<serde_json::Value> = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}")))
         .collect();
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(out.stderr, b"");
+    let logs = events[0]["logs"].take();
+    let logs = Path::new(logs.as_str().unwrap());
+    let workspace_logs = env.dir.path().join("logs/deeptree/feat-login");
+    assert_eq!(logs.parent(), Some(workspace_logs.as_path()));
     assert_eq!(
         events,
         [
@@ -4088,6 +4125,7 @@ fn up_json_prints_one_event_per_line() {
                 "project": "deeptree",
                 "workspace": "feat-login",
                 "repos": ["frontend"],
+                "logs": null,
             }),
             serde_json::json!({
                 "schema": 1,
@@ -4107,6 +4145,7 @@ fn up_json_prints_one_event_per_line() {
                 "repo": "frontend",
                 "code": 3,
                 "signal": null,
+                "outcome": "failed",
             }),
         ]
     );
@@ -4134,6 +4173,7 @@ fn up_json_reports_a_repo_stopped_on_ctrl_c_with_the_exit_code_of_its_signal() {
             // 128 + SIGTERM, as a shell reports a command that a signal ended.
             "code": 143,
             "signal": null,
+            "outcome": "stopped",
         })
     );
     sleeping.assert_stopped();

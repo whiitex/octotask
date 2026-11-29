@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, PipeReader};
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -7,6 +9,7 @@ use std::thread;
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
+use super::logs::{Outcome, RepoStart, RunLog};
 use super::workspace::{Member, chosen_keys, members_of_existing, only_chosen};
 use crate::adapters::{Commands, Lifeline, Supervised, supervise};
 use crate::{Error, Home, Project, Result};
@@ -22,7 +25,10 @@ pub enum UpEvent<'a> {
         repo: &'a str,
         #[serde(flatten, serialize_with = "code_and_signal")]
         status: ExitStatus,
+        outcome: Outcome,
     },
+    /// The run folder could not be written: the commands go on, and it is not written again.
+    Warning { message: &'a str },
 }
 
 /// `code` is `null` for a command ended by a signal, and `signal` is `null` otherwise.
@@ -41,6 +47,9 @@ pub struct Running {
     services: Vec<Service>,
     messages: Receiver<Message>,
     sender: Sender<Message>,
+    log: RunLog,
+    /// Set at the first write error of `log`, after which it is not written again.
+    log_failed: bool,
 }
 
 /// Asks the commands of a workspace to stop, from any thread.
@@ -68,6 +77,7 @@ pub fn start_workspace(
     repos: &[&str],
 ) -> Result<Running> {
     let to_run = repos_to_run(home, project, workspace, repos)?;
+    let log = RunLog::create(home, &project.name, workspace, &repo_starts(&to_run)?)?;
     let (sender, messages) = mpsc::channel();
     let mut services = Vec::new();
     for (member, commands) in &to_run {
@@ -82,6 +92,8 @@ pub fn start_workspace(
         services,
         messages,
         sender,
+        log,
+        log_failed: false,
     })
 }
 
@@ -95,38 +107,80 @@ impl Running {
         Stopper(self.sender.clone())
     }
 
+    /// Folder of this run's logs.
+    pub fn logs(&self) -> &Path {
+        self.log.dir()
+    }
+
+    /// Label of every started repo, by key: alias or key, padded to the widest.
+    pub fn labels(&self) -> HashMap<String, String> {
+        let labels = self
+            .services
+            .iter()
+            .enumerate()
+            .map(|(index, service)| (service.repo.clone(), self.log.label(index).to_string()));
+        labels.collect()
+    }
+
     /// Follows the commands until all of them have ended, reporting what they print and
     /// how they end. Returns whether every repo ended well.
     pub fn wait(mut self, mut on_event: impl FnMut(UpEvent)) -> bool {
         let mut running = self.services.len();
         let mut all_succeeded = true;
+        let mut stopping = false;
         while running > 0 {
             // Never fails: this `Running` holds a sender.
             let Ok(message) = self.messages.recv() else {
                 break;
             };
             match message {
-                Message::Output { service, line } => on_event(UpEvent::Output {
-                    repo: &self.services[service].repo,
-                    line: &line,
-                }),
+                Message::Output { service, line } => {
+                    on_event(UpEvent::Output {
+                        repo: &self.services[service].repo,
+                        line: &line,
+                    });
+                    self.record(&mut on_event, |log| log.output(service, &line));
+                }
                 Message::Exited { service, status } => {
                     running -= 1;
                     all_succeeded &= status.success();
                     self.services[service].lifeline = None;
+                    let outcome = Outcome::of(status, stopping);
                     on_event(UpEvent::Exited {
                         repo: &self.services[service].repo,
                         status,
+                        outcome,
                     });
+                    self.record(&mut on_event, |log| log.exited(service, status, outcome));
                 }
                 Message::Stop => {
+                    stopping = true;
                     for service in &mut self.services {
                         service.lifeline = None;
                     }
+                    self.record(&mut on_event, RunLog::stop_requested);
                 }
             }
         }
+        self.record(&mut on_event, RunLog::finish);
         all_succeeded
+    }
+
+    /// Writes to the run folder, reporting its first failure as a warning and trying no write after it.
+    fn record(
+        &mut self,
+        on_event: &mut impl FnMut(UpEvent),
+        write: impl FnOnce(&mut RunLog) -> Result<()>,
+    ) {
+        if self.log_failed {
+            return;
+        }
+        if let Err(error) = write(&mut self.log) {
+            self.log_failed = true;
+            on_event(UpEvent::Warning {
+                message: &error.to_string(),
+            });
+        }
     }
 }
 
@@ -165,6 +219,23 @@ fn repos_to_run<'a>(
         return Err(Error::NothingToRun(workspace.to_string()));
     }
     Ok(to_run)
+}
+
+/// What the run folder says about each repo to run, read before anything starts.
+fn repo_starts<'a>(to_run: &'a [(Member, Commands)]) -> Result<Vec<RepoStart<'a>>> {
+    to_run
+        .iter()
+        .map(|(member, _)| {
+            let git = member.git();
+            Ok(RepoStart {
+                key: member.key,
+                alias: member.repo.alias.as_deref(),
+                host: member.location.host(),
+                branch: git.current_branch()?,
+                commit: git.full_hash("HEAD")?,
+            })
+        })
+        .collect()
 }
 
 /// Reports the output and the end of the commands of a repo, from a thread of its own.

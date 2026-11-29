@@ -615,7 +615,7 @@ impl Member<'_> {
         })
     }
 
-    fn git(&self) -> Git {
+    pub(super) fn git(&self) -> Git {
         Git::at(&self.location, &self.worktree)
     }
 

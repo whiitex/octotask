@@ -18,8 +18,8 @@ pub use error::{Error, ErrorKind, Result};
 pub use home::Home;
 pub use workspaces::{
     Checkout, CheckoutOutcome, DevChanges, FetchOutcome, NewCheckout, NewRepo, NewWorkspace,
-    Opened, PullOutcome, RepoChanges, RepoResult, RepoStatus, Running, Status, Stopper, UpEvent,
-    WorkspaceRepoChanges, WorkspaceStatus, check_remote_branch, checkout_workspace,
+    Opened, Outcome, PullOutcome, RepoChanges, RepoResult, RepoStatus, Running, Status, Stopper,
+    UpEvent, WorkspaceRepoChanges, WorkspaceStatus, check_remote_branch, checkout_workspace,
     create_workspace, dev_changes, fetch_repos, locate_workspace, open_workspace, pull_workspace,
     register_repo, remove_project, remove_workspace, review_workspace, save_dev_changes,
     set_project_location, start_workspace, status, unregister_repo, update_repo,

@@ -31,7 +31,7 @@ use utils::{
     LOCAL, Output, ProjectDocument, RepoDocument, Report, confirm, print_dev_changes,
     print_fetch_report, print_open_report, print_projects, print_pull_report, print_repos,
     print_status, print_up_event, print_usage_failure, print_workspace, repo_label,
-    report_exit_code, up_labels,
+    report_exit_code,
 };
 
 /// Exit code of a command ended by Ctrl-C, as shells report it.
@@ -1026,18 +1026,19 @@ fn up(
     let project = registry.load_project(&project_name)?;
     let running = start_workspace(registry.home(), &project, &workspace, &as_strs(repos))?;
     let interrupted = stop_on_signal(running.stopper());
-    let labels = up_labels(&project, running.started());
+    let labels = running.labels();
     let started = json!({
         "event": "started",
         "project": project_name,
         "workspace": workspace,
         "repos": running.started().collect::<Vec<_>>(),
+        "logs": running.logs(),
     });
-    out.result(&started, |_| {});
+    out.result(&started, |_| {
+        eprintln!("logs: {}", running.logs().display())
+    });
     let all_succeeded = running.wait(|event| {
-        out.result(&event, |event| {
-            print_up_event(&labels, *event, interrupted.load(Ordering::SeqCst));
-        });
+        out.result(&event, |event| print_up_event(&labels, *event));
     });
     Ok(if interrupted.load(Ordering::SeqCst) {
         ExitCode::from(INTERRUPTED)

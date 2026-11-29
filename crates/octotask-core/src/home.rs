@@ -91,4 +91,17 @@ impl Home {
     pub fn dev_changes_dir(&self, project: &str, repo: &str) -> PathBuf {
         self.dev_changes_dirs(project).join(repo)
     }
+
+    pub fn logs_root(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+
+    pub fn project_logs_dir(&self, project: &str) -> PathBuf {
+        self.logs_root().join(project)
+    }
+
+    /// The runs of `octok up` in a workspace, one folder each.
+    pub fn workspace_logs_dir(&self, project: &str, workspace: &str) -> PathBuf {
+        self.project_logs_dir(project).join(workspace)
+    }
 }

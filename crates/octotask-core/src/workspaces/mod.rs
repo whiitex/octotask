@@ -2,6 +2,7 @@
 
 mod cache;
 mod dev;
+mod logs;
 mod open;
 mod project;
 mod repos;
@@ -9,6 +10,7 @@ mod up;
 mod workspace;
 
 pub use dev::{DevChanges, dev_changes, save_dev_changes};
+pub use logs::Outcome;
 pub use open::{Opened, open_workspace};
 pub use project::{remove_project, set_project_location};
 pub use repos::{
