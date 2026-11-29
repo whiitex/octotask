@@ -2,21 +2,21 @@
 
 mod cache;
 mod dev;
-mod logs;
 mod open;
 mod project;
 mod repos;
+mod runs;
 mod up;
 mod workspace;
 
 pub use dev::{DevChanges, dev_changes, save_dev_changes};
-pub use logs::{Outcome, RepoRun, Run, RunState, RunSummary, find_run};
 pub use open::{Opened, open_workspace};
 pub use project::{remove_project, set_project_location};
 pub use repos::{
     FetchOutcome, NewRepo, RepoChanges, RepoResult, WorkspaceRepoChanges, check_remote_branch,
     fetch_repos, register_repo, unregister_repo, update_repo, update_workspace_repo,
 };
+pub use runs::{Outcome, RepoRun, Run, RunState, RunSummary, find_run};
 pub use up::{Running, Stopper, UpEvent, start_workspace};
 pub use workspace::{
     Checkout, CheckoutOutcome, NewCheckout, NewWorkspace, PullOutcome, RepoStatus, Status,

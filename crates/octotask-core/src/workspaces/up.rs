@@ -9,7 +9,7 @@ use std::thread;
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
-use super::logs::{Outcome, RepoStart, RunLog};
+use super::runs::{Outcome, RepoStart, RunLog};
 use super::workspace::{Member, chosen_keys, members_of_existing, only_chosen};
 use crate::adapters::{Commands, Lifeline, Supervised, supervise};
 use crate::{Error, Home, Project, Result};

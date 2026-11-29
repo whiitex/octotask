@@ -2,9 +2,9 @@
 //! local git repos used as remotes, with no network.
 
 mod dev;
-mod logs;
 mod project;
 mod repos;
+mod runs;
 mod up;
 mod workspace;
 
