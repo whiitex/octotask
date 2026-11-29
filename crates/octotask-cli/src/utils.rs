@@ -493,6 +493,7 @@ struct RepoRow<'a> {
     /// The base branch in effect: the repo's own, else the project's.
     base: &'a str,
     location: String,
+    logs: &'a [String],
 }
 
 fn repo_row<'a>(project: &'a Project, key: &'a str) -> RepoRow<'a> {
@@ -503,6 +504,7 @@ fn repo_row<'a>(project: &'a Project, key: &'a str) -> RepoRow<'a> {
         url: &repo.url,
         base: project.effective_base(repo),
         location: project.effective_location(repo, None).to_string(),
+        logs: &repo.logs,
     }
 }
 

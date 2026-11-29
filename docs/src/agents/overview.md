@@ -96,9 +96,9 @@ exit 2
 $ octok project init shop --json
 {"schema":1,"project":"shop","base":"staging","location":"local","file":"/Users/you/.octotask/projects/shop.yaml"}
 $ octok repo add git@github.com:acme/shop-frontend.git --alias frontend --json
-{"schema":1,"project":"shop","repo":{"key":"shop-frontend","alias":"frontend","url":"git@github.com:acme/shop-frontend.git","base":"staging","location":"local"}}
+{"schema":1,"project":"shop","repo":{"key":"shop-frontend","alias":"frontend","url":"git@github.com:acme/shop-frontend.git","base":"staging","location":"local","logs":[]}}
 $ octok repo add git@github.com:acme/shop-backend.git --alias backend --json
-{"schema":1,"project":"shop","repo":{"key":"shop-backend","alias":"backend","url":"git@github.com:acme/shop-backend.git","base":"staging","location":"local"}}
+{"schema":1,"project":"shop","repo":{"key":"shop-backend","alias":"backend","url":"git@github.com:acme/shop-backend.git","base":"staging","location":"local","logs":[]}}
 $ octok branch feat/cart --json 2>/dev/null
 {"schema":1,"project":"shop","workspace":"feat-cart","path":"/Users/you/.octotask/workspaces/shop/feat-cart","repos":[{"key":"shop-frontend","path":"/Users/you/.octotask/workspaces/shop/feat-cart/shop-frontend","outcome":"created"},{"key":"shop-backend","path":"/Users/you/.octotask/workspaces/shop/feat-cart/shop-backend","outcome":"created"}]}
 $ octok branch feat/cart --json || echo "exit $?"

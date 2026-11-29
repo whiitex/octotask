@@ -375,8 +375,8 @@ fn registered_repos_are_persisted_in_project_file() {
     assert_eq!(
         ls["repos"],
         serde_json::json!([
-            {"key": "frontend", "alias": null, "url": env.remote_url("frontend"), "base": "develop", "location": "local"},
-            {"key": "agent", "alias": null, "url": env.remote_url("financial-agent"), "base": "main", "location": "local"},
+            {"key": "frontend", "alias": null, "url": env.remote_url("frontend"), "base": "develop", "location": "local", "logs": []},
+            {"key": "agent", "alias": null, "url": env.remote_url("financial-agent"), "base": "main", "location": "local", "logs": []},
         ])
     );
 }
@@ -567,7 +567,7 @@ fn repo_rm_removes_from_file() {
     assert_eq!(
         env.json(&["repo", "ls", "--json"])["repos"],
         serde_json::json!([
-            {"key": "backend", "alias": null, "url": env.remote_url("backend"), "base": "main", "location": "local"},
+            {"key": "backend", "alias": null, "url": env.remote_url("backend"), "base": "main", "location": "local", "logs": []},
         ])
     );
     let after_rm = env.read("projects/deeptree.yaml");
@@ -627,7 +627,7 @@ fn repo_add_with_name_accepts_url_whose_last_segment_is_not_a_valid_key() {
     assert_eq!(
         env.json(&["repo", "ls", "--json"])["repos"],
         serde_json::json!([
-            {"key": "dotgithub", "alias": null, "url": env.remote_url(".github"), "base": "main", "location": "local"},
+            {"key": "dotgithub", "alias": null, "url": env.remote_url(".github"), "base": "main", "location": "local", "logs": []},
         ])
     );
 }
@@ -2463,6 +2463,81 @@ fn repo_set_json_never_shows_env_values() {
 }
 
 #[test]
+fn repo_set_adds_and_removes_log_paths() {
+    let env = Env::with_repos(&["agent"]);
+
+    env.octok(&["repo", "set", "agent", "--log", "logs"])
+        .assert()
+        .success()
+        .stdout("updated `agent` in deeptree\n");
+    let document = env.json(&["repo", "set", "agent", "--log", "./server.log", "--json"]);
+    assert_eq!(
+        document["repo"]["logs"],
+        serde_json::json!(["logs", "./server.log"])
+    );
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(
+        yaml.contains("logs:\n") && yaml.contains("- logs\n") && yaml.contains("- ./server.log\n"),
+        "{yaml}"
+    );
+
+    env.octok(&[
+        "repo",
+        "set",
+        "agent",
+        "--no-log",
+        "logs",
+        "--no-log",
+        "./server.log",
+    ])
+    .assert()
+    .success();
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+    assert_eq!(
+        env.json(&["repo", "ls", "--json"])["repos"][0]["logs"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn repo_set_refuses_an_unusable_log_path() {
+    let env = Env::with_repos(&["agent"]);
+
+    env.octok(&["repo", "set", "agent", "--log", "/var/log"])
+        .assert()
+        .code(2)
+        .stderr("error: invalid log path `/var/log` of repo `agent`: must be relative to the checkout\n");
+    env.octok(&["repo", "set", "agent", "--log", "logs", "--no-log", "logs"])
+        .assert()
+        .code(2)
+        .stderr("error: invalid log path `logs` of repo `agent`: is both added and removed\n");
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+}
+
+#[test]
+fn repo_set_log_cannot_be_for_one_branch() {
+    let env = Env::with_repos(&["agent"]);
+
+    for flag in ["--log", "--no-log"] {
+        env.octok(&[
+            "repo",
+            "set",
+            "agent",
+            flag,
+            "logs",
+            "--branch",
+            "feat/login",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "cannot be used with '--branch <BRANCH>'",
+        ));
+    }
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+}
+
+#[test]
 fn up_passes_the_env_to_a_repo_on_the_other_machine() {
     let env = Env::with_repos(&[]);
     env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
@@ -3929,6 +4004,7 @@ fn repo_commands_print_the_resulting_repo_as_json() {
             "url": url,
             "base": base,
             "location": "local",
+            "logs": [],
         })
     };
 

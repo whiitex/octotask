@@ -1,6 +1,8 @@
 use std::collections::HashMap;
+use std::fs;
 
-use octotask_core::{Error, Location, Project, repo_key_from_url};
+use octotask_core::{Error, Home, Location, Project, Registry, repo_key_from_url};
+use tempfile::TempDir;
 
 #[test]
 fn repo_key_is_derived_from_common_url_forms() {
@@ -825,4 +827,94 @@ fn removing_a_repo_drops_its_env_in_every_workspace() {
     project.remove_repo("backend").unwrap();
 
     assert!(project.workspaces.is_empty());
+}
+
+fn log_refusal(result: octotask_core::Result<()>) -> (String, &'static str) {
+    match result {
+        Err(Error::InvalidLogPath { path, reason, .. }) => (path, reason),
+        other => panic!("expected InvalidLogPath, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_log_path_is_added_once_and_removed() {
+    let mut project = project_with_backend();
+
+    project.add_repo_log("backend", "./logs/").unwrap();
+    project.add_repo_log("backend", "server.log").unwrap();
+    project.add_repo_log("backend", "./logs/").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["./logs/", "server.log"]);
+
+    project.remove_repo_log("backend", "./logs/").unwrap();
+    project.remove_repo_log("backend", "missing.log").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["server.log"]);
+
+    for err in [
+        project.add_repo_log("nope", "logs"),
+        project.remove_repo_log("nope", "logs"),
+    ]
+    .map(Result::unwrap_err)
+    {
+        assert!(matches!(err, Error::RepoNotFound(_)), "{err:?}");
+    }
+}
+
+#[test]
+fn an_unusable_log_path_is_refused() {
+    let mut project = project_with_backend();
+    let before = project.clone();
+
+    for (path, reason) in [
+        ("", "must not be empty"),
+        ("/var/log", "must be relative to the checkout"),
+        ("../logs", "must not contain `..`"),
+        ("logs/../../etc", "must not contain `..`"),
+        ("logs\nother", "must be on one line"),
+    ] {
+        assert_eq!(
+            log_refusal(project.add_repo_log("backend", path)),
+            (path.to_string(), reason),
+            "{path:?}"
+        );
+    }
+    project.add_repo_log("backend", "a..b/.log").unwrap();
+    project.remove_repo_log("backend", "a..b/.log").unwrap();
+    assert_eq!(project, before);
+}
+
+#[test]
+fn a_project_file_with_an_unusable_log_path_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let registry = Registry::new(Home::new(dir.path().to_path_buf()));
+    registry.init_project("deeptree", "main").unwrap();
+    let file = registry.home().project_file("deeptree");
+    for path in ["/var/log", "../logs"] {
+        fs::write(
+            &file,
+            format!("version: 1\nname: deeptree\nbase: main\nrepos:\n  backend:\n    url: git@github.com:org/backend.git\n    logs:\n    - {path}\n"),
+        )
+        .unwrap();
+
+        let err = registry.load_project("deeptree").unwrap_err();
+
+        assert!(
+            matches!(&err, Error::InvalidLogPath { repo, path: refused, .. }
+                if repo == "backend" && refused == path),
+            "{err:?}"
+        );
+    }
+}
+
+#[test]
+fn a_repo_without_logs_saves_no_logs_key() {
+    let mut project = project_with_backend();
+    assert!(project.repos["backend"].logs.is_empty());
+    project.add_repo_log("backend", "logs").unwrap();
+    let yaml = serde_saphyr::to_string(&project).unwrap();
+    assert!(yaml.contains("logs:"), "{yaml}");
+
+    project.remove_repo_log("backend", "logs").unwrap();
+
+    let yaml = serde_saphyr::to_string(&project).unwrap();
+    assert!(!yaml.contains("logs"), "{yaml}");
 }

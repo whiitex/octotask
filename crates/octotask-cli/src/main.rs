@@ -406,13 +406,20 @@ struct RepoSetArgs {
     /// Remove an env value: can be repeated
     #[arg(long, value_name = "NAME")]
     no_env: Vec<String>,
+    /// File or folder the code of the repo writes its logs to, relative to the checkout: octok up
+    /// copies what changes there. Can be repeated
+    #[arg(long, value_name = "PATH")]
+    log: Vec<String>,
+    /// Stop copying a log path: can be repeated
+    #[arg(long, value_name = "PATH")]
+    no_log: Vec<String>,
     /// Change the run command and the env values in the workspace of this branch only
     #[arg(
         long,
         requires = "workspace_change",
         conflicts_with_all = [
             "alias", "no_alias", "base", "no_base", "url", "location", "no_location", "setup",
-            "no_setup",
+            "no_setup", "log", "no_log",
         ]
     )]
     branch: Option<String>,
@@ -420,11 +427,12 @@ struct RepoSetArgs {
 
 impl RepoSetArgs {
     /// `location` is `--location` once resolved.
-    /// `env` is [`Self::env_changes`].
+    /// `env` is [`Self::env_changes`], `logs` is [`Self::log_changes`].
     fn changes<'a>(
         &'a self,
         location: Option<&'a Location>,
         env: &'a [(&'a str, Option<&'a str>)],
+        logs: &'a [(&'a str, bool)],
     ) -> RepoChanges<'a> {
         RepoChanges {
             alias: optional_change(self.alias.as_deref(), self.no_alias),
@@ -434,6 +442,7 @@ impl RepoSetArgs {
             setup: optional_change(self.setup.as_deref(), self.no_setup),
             run: optional_change(self.run.as_deref(), self.no_run),
             env,
+            logs,
         }
     }
 
@@ -445,6 +454,13 @@ impl RepoSetArgs {
             .map(|(name, value)| (name.as_str(), Some(value.as_str())));
         let removed = self.no_env.iter().map(|name| (name.as_str(), None));
         set.chain(removed).collect()
+    }
+
+    /// `--log` and `--no-log`, as the core takes them: `true` adds a path.
+    fn log_changes(&self) -> Vec<(&str, bool)> {
+        let added = self.log.iter().map(|path| (path.as_str(), true));
+        let removed = self.no_log.iter().map(|path| (path.as_str(), false));
+        added.chain(removed).collect()
     }
 }
 
@@ -748,7 +764,11 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
                 registry,
                 project_name,
                 &repo,
-                &changes.changes(location.as_ref(), &changes.env_changes()),
+                &changes.changes(
+                    location.as_ref(),
+                    &changes.env_changes(),
+                    &changes.log_changes(),
+                ),
                 confirm_missing_base(out),
             )?;
             let project = registry.load_project(project_name)?;

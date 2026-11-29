@@ -25,6 +25,12 @@ pub enum Error {
         name: String,
         reason: &'static str,
     },
+    #[error("invalid log path `{path}` of repo `{repo}`: {reason}")]
+    InvalidLogPath {
+        repo: String,
+        path: String,
+        reason: &'static str,
+    },
     #[error("env `{name}` of repo `{repo}` uses `{{{{ {variable} }}}}`, which is not defined")]
     UndefinedVariable {
         repo: String,
@@ -221,6 +227,7 @@ impl Error {
             Self::InvalidName { .. }
             | Self::InvalidLocation { .. }
             | Self::InvalidEnv { .. }
+            | Self::InvalidLogPath { .. }
             | Self::EnvCycle(_)
             | Self::InvalidUrl(_)
             | Self::NoRepoKey(_)
@@ -288,6 +295,10 @@ impl Error {
             Self::InvalidEnv { repo, name, reason } => (
                 "invalid_env",
                 json!({"repo": repo, "name": name, "reason": reason}),
+            ),
+            Self::InvalidLogPath { repo, path, reason } => (
+                "invalid_log_path",
+                json!({"repo": repo, "path": path, "reason": reason}),
             ),
             Self::UndefinedVariable {
                 repo,

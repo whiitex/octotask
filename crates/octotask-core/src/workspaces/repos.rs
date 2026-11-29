@@ -113,6 +113,8 @@ pub struct RepoChanges<'a> {
     pub run: Option<Option<&'a str>>,
     /// Env values by name: `None` removes one.
     pub env: &'a [(&'a str, Option<&'a str>)],
+    /// Log paths: `true` adds one, `false` removes it.
+    pub logs: &'a [(&'a str, bool)],
 }
 
 /// What `octok repo set --branch` changes in one workspace. A field left to `None` is not touched.
@@ -294,7 +296,8 @@ fn apply_changes(project: &mut Project, key: &str, changes: &RepoChanges) -> Res
     }
     apply_env(key, changes.env, |name, value| {
         project.set_repo_env(key, name, value)
-    })
+    })?;
+    apply_logs(project, key, changes.logs)
 }
 
 /// Hands each env change to `set`, once none of them both sets and removes a name.
@@ -303,19 +306,41 @@ fn apply_env(
     env: &[(&str, Option<&str>)],
     mut set: impl FnMut(&str, Option<&str>) -> Result<()>,
 ) -> Result<()> {
-    for (name, value) in env {
-        let contradicts = |(other, other_value): &&(&str, Option<&str>)| {
-            other == name && other_value.is_some() != value.is_some()
-        };
-        if env.iter().any(|change| contradicts(&change)) {
-            return Err(Error::InvalidEnv {
-                repo: key.to_string(),
-                name: name.to_string(),
-                reason: "is both set and removed",
-            });
-        }
+    if let Some(name) = contradicted(env, Option::is_some) {
+        return Err(Error::InvalidEnv {
+            repo: key.to_string(),
+            name: name.to_string(),
+            reason: "is both set and removed",
+        });
     }
     env.iter().try_for_each(|(name, value)| set(name, *value))
+}
+
+/// Adds and removes the log paths, once none of them is both added and removed.
+fn apply_logs(project: &mut Project, key: &str, logs: &[(&str, bool)]) -> Result<()> {
+    if let Some(path) = contradicted(logs, |added| *added) {
+        return Err(Error::InvalidLogPath {
+            repo: key.to_string(),
+            path: path.to_string(),
+            reason: "is both added and removed",
+        });
+    }
+    logs.iter().try_for_each(|(path, added)| match added {
+        true => project.add_repo_log(key, path),
+        false => project.remove_repo_log(key, path),
+    })
+}
+
+/// The first name that one change adds and another removes.
+fn contradicted<'a, T>(changes: &[(&'a str, T)], adds: impl Fn(&T) -> bool) -> Option<&'a str> {
+    changes
+        .iter()
+        .find(|(name, value)| {
+            changes
+                .iter()
+                .any(|(other, other_value)| other == name && adds(other_value) != adds(value))
+        })
+        .map(|(name, _)| *name)
 }
 
 fn check_against_remote(
