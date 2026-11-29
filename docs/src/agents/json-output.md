@@ -275,7 +275,7 @@ One document, the summary of the run: it names the logs and never holds them.
 | `run` | The id of the run, the name of its folder. |
 | `started`, `ended` | When the run started and ended, with the local offset; `ended` is `null` until every repository has ended. |
 | `stopped` | When a stop was asked, or `null`. |
-| `state` | `running` while `octok up` runs, `ended`, or `interrupted` when `octok up` was killed before the end or could not write it. |
+| `state` | `running` while `octok up` runs, `ended`, or `interrupted` when `octok up` was killed before the end, or could not write the end. |
 | `path` | The run folder. |
 | `repos` | The repositories the run started; with `<repo>`, that one only. |
 | `repos[].location` | Where the repository ran, as [`location`](#names-used-in-every-document). |

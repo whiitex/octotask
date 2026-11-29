@@ -136,6 +136,10 @@ fn a_live_run_is_never_deleted() {
 
 #[test]
 fn an_old_run_that_cannot_be_deleted_does_not_stop_the_next_start() {
+    // Only permissions make a folder undeletable here, and they do not stop root.
+    if !permissions_are_enforced() {
+        return;
+    }
     let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
     let started: Vec<String> = (0..10).map(|_| one_run(&fx)).collect();
     let locked = workspace_logs(&fx).join(&started[0]).join("repos/api");
@@ -194,16 +198,18 @@ fn a_run_goes_on_being_written_after_a_failed_write() {
     let run = running.logs().to_path_buf();
     let stopper = running.stopper();
     let mut seen = Seen::default();
-    let set_mode = |mode| fs::set_permissions(&run, fs::Permissions::from_mode(mode)).unwrap();
+    let summary = run.join("run.json");
 
-    // The stop cannot be written in `run.json`, and the ends after it can.
+    // A folder in the place of `run.json` fails the write of the stop, even for root; the ends
+    // after it are written once the folder is gone.
     running.wait(|event| {
         match event {
             UpEvent::Output { line: "ready", .. } => {
-                set_mode(0o555);
+                fs::remove_file(&summary).unwrap();
+                fs::create_dir(&summary).unwrap();
                 stopper.stop();
             }
-            UpEvent::Warning { .. } => set_mode(0o755),
+            UpEvent::Warning { .. } => fs::remove_dir(&summary).unwrap(),
             _ => {}
         }
         seen.record(event);
@@ -216,4 +222,15 @@ fn a_run_goes_on_being_written_after_a_failed_write() {
     for repo in &found.summary.repos {
         assert_eq!(repo.outcome, Some(Outcome::Stopped), "{}", repo.key);
     }
+}
+
+/// Whether this user is stopped by permissions at all: root is not.
+fn permissions_are_enforced() -> bool {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let locked = tmp.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let created = fs::File::create(locked.join("file")).is_ok();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    !created
 }

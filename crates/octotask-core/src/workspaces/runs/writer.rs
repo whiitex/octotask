@@ -40,12 +40,6 @@ pub(crate) struct RunLog {
     _lock: File,
 }
 
-/// A log file, with its path for the errors.
-struct LogFile {
-    file: File,
-    path: PathBuf,
-}
-
 impl RunLog {
     /// Prunes old runs, then creates the folder, its lock, the empty terminal logs, `run.json` and `latest`.
     pub(crate) fn create(
@@ -247,6 +241,12 @@ fn labels(repos: &[RepoRun]) -> Vec<String> {
     let names: Vec<&str> = repos.iter().map(RepoRun::label).collect();
     let width = names.iter().map(|name| name.len()).max().unwrap_or(0);
     names.iter().map(|name| format!("{name:<width$}")).collect()
+}
+
+/// A log file, with its path for the errors.
+struct LogFile {
+    file: File,
+    path: PathBuf,
 }
 
 impl LogFile {
