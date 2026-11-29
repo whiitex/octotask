@@ -1,3 +1,5 @@
+use std::fs;
+
 use octotask_core::{Error, create_workspace, remove_project, remove_workspace};
 
 use super::{Fixture, PROJECT};
@@ -44,6 +46,18 @@ fn remove_project_with_force_deletes_its_workspaces_too() {
     assert!(fx.registry().list_projects().unwrap().is_empty());
     assert!(!fx.home_dir().join("cache").join(PROJECT).exists());
     assert!(!fx.home_dir().join("workspaces").join(PROJECT).exists());
+}
+
+#[test]
+fn removing_a_project_deletes_its_logs() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    let logs = fx.home().project_logs_dir(PROJECT);
+    fs::create_dir_all(logs.join("feat-login").join("run-1")).unwrap();
+
+    remove_project(&fx.registry(), PROJECT, false).unwrap();
+
+    assert!(!logs.exists());
 }
 
 #[test]

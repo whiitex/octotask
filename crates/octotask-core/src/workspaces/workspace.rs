@@ -223,7 +223,7 @@ pub fn review_workspace(
     })
 }
 
-/// Deletes the workspace of `branch`: its worktrees, its folder and the local branches.
+/// Deletes the workspace of `branch`: its worktrees, its folder, the local branches and its logs.
 /// Returns the workspace name. Refused when that would lose work, unless `force`.
 ///
 /// Also cleans up what a folder deleted by hand left in the caches, and forgets the
@@ -241,6 +241,9 @@ pub fn remove_workspace(
         Err(Error::WorkspaceNotFound(_)) if project.workspaces.contains_key(&name) => {}
         removed => drop(removed?),
     }
+    // The logs are on this machine only, also for repos on another one.
+    let logs = registry.home().workspace_logs_dir(project_name, &name);
+    Files::new(&Location::Local).remove_dir_all(&logs)?;
     forget_placement(registry, &project, &name)?;
     forget_settings(registry, &project, &name)?;
     Ok(name)
