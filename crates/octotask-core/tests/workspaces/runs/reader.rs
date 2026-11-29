@@ -49,6 +49,23 @@ fn a_run_in_progress_is_running_and_a_killed_one_is_interrupted() {
 }
 
 #[test]
+fn a_run_whose_lock_cannot_be_opened_is_interrupted() {
+    let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
+    one_run(&fx);
+    let run = last_run(&fx);
+    let mut summary = run_json(&run);
+    summary["ended"] = serde_json::Value::Null;
+    fs::write(run.join("run.json"), summary.to_string()).unwrap();
+    // A link to itself cannot be opened, even by root.
+    fs::remove_file(run.join("run.lock")).unwrap();
+    std::os::unix::fs::symlink("run.lock", run.join("run.lock")).unwrap();
+
+    let found = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
+
+    assert_eq!(found.state, RunState::Interrupted);
+}
+
+#[test]
 fn a_run_is_found_by_id() {
     let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
     let first = one_run(&fx);

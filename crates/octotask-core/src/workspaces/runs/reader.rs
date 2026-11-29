@@ -33,19 +33,20 @@ impl Run {
         terminal_path(&self.path, key)
     }
 
-    fn with_state(path: PathBuf, summary: RunSummary) -> Result<Self> {
+    /// A lock that cannot be probed is taken as nobody's, as pruning does.
+    fn with_state(path: PathBuf, summary: RunSummary) -> Self {
         let state = if summary.ended.is_some() {
             RunState::Ended
-        } else if is_live(&path)? {
+        } else if matches!(is_live(&path), Ok(true)) {
             RunState::Running
         } else {
             RunState::Interrupted
         };
-        Ok(Self {
+        Self {
             path,
             state,
             summary,
-        })
+        }
     }
 }
 
@@ -86,7 +87,7 @@ fn run_by_id(runs: Vec<RunDir>, workspace: &str, id: &str, repo: Option<&str>) -
     if repo.is_some_and(|key| !summary.started_repo(key)) {
         return Err(not_found(repo));
     }
-    Run::with_state(dir, summary)
+    Ok(Run::with_state(dir, summary))
 }
 
 /// The last run, or the last one that started `repo`.
@@ -100,7 +101,7 @@ fn last_run(
     for run in runs {
         match read_summary(&run.path)? {
             Some(summary) if repo.is_none_or(|key| summary.started_repo(key)) => {
-                return Run::with_state(run.path, summary);
+                return Ok(Run::with_state(run.path, summary));
             }
             _ => {}
         }
