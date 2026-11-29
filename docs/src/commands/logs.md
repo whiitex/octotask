@@ -32,20 +32,22 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
   Two `octok up` at once on one workspace each write their own run.
 - **How it ended:** `succeeded`, `failed (exit code <N>)`, `failed (signal <N>)`, `stopped` after a stop such as `Ctrl-C`, or `killed` when still running 10 seconds after the stop.
   `running` is a repository of a run still going, and `interrupted` one that had not ended when `octok up` itself was killed.
-- **One repository:** `octok logs <repo>` reads the last run that started it, which is older than the last run when that one did not start it.
-- **Never saved:** env values, and the text of the `setup` and `run` commands outside the `$` lines of `terminal.log`.
+- **One repository:** `octok logs <repo>` reads the last run that started that repository, even if a later run did not.
+  With `--run <id>`, that run must have started it.
+- **Never saved:** env values, and the text of the `setup` and `run` commands outside the `$` lines of `terminal.log` and `timeline.log`.
   `run.json` and the document of `octok logs` hold neither, and never a log.
 - **Secrets:** a log holds whatever a command printed, secrets included.
   It stays on this machine, outside the checkouts, and goes away with the workspace in [`octok rm`](workspaces.md) and with the project in [`octok project rm`](project.md).
 - **Write errors:** when the run folder cannot be created, nothing starts.
-  When a later write fails, `octok up` prints `warning: <path>: <reason>` and the commands go on, no longer saved.
-  `octok logs` then shows the run as `interrupted`.
+  When a later write fails, `octok up` prints `warning: <path>: <reason>` once and the commands go on.
+  Every later write is still tried, so only what failed is missing.
+  A run whose end could not be written shows as `interrupted`.
 
 | Exit code | When |
 |---|---|
 | 0 | The run was shown. |
 | 2 | Not inside a workspace and no `--branch`. |
-| 3 | Unknown repository, no run of the workspace or none that started the repository, or no run with that id. |
+| 3 | Unknown repository or workspace, no run of the workspace, no run with that id, or no run that started the repository. |
 
 ## Example: read the last run
 
@@ -75,12 +77,13 @@ backend  failed (exit code 2)  /Users/you/.octotask/logs/shop/feat-cart/[..]/rep
 /Users/you/.octotask/logs/shop/feat-cart/[..]
 ```
 
-`octok logs backend` then prints the terminal log of the backend, the `$` line first:
+`octok logs backend` prints the terminal log of the backend, the `$` line first, indented here with `sed`:
 
-```text
-$ echo listening; exit 2
-listening
-ended (exit status: 2)
+```console
+$ octok logs backend | sed 's/^/  /'
+  $ echo listening; exit 2
+  listening
+  ended (exit status: 2)
 ```
 
 ## Example: a repository of an older run
@@ -101,6 +104,8 @@ ended (exit status: 2)
 ```
 
 ## Example: the run folder
+
+The last run of the workspace is behind `latest`:
 
 ```console
 $ ls "$OCTOTASK_HOME/logs/shop/feat-cart"
@@ -124,6 +129,8 @@ $ cd "$OCTOTASK_HOME/workspaces/shop/feat-cart"
 
 ## Example: for an agent
 
+With `--json`, the run is one document that names the files instead of holding them:
+
 ```console
 $ octok up backend --json
 {"schema":1,"event":"started","project":"shop","workspace":"feat-cart","repos":["shop-backend"],"logs":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
@@ -136,9 +143,13 @@ $ octok logs --json
 
 ## Example: what is refused
 
+Each `error` here exits with 3, the last one with 2:
+
 ```console
 $ octok logs --run nope
 error: workspace `feat-cart` has no run `nope`
+$ octok logs --branch feat/nope
+error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch
 $ octok branch feat/new
 created workspace `feat-new` in shop
 /Users/you/.octotask/workspaces/shop/feat-new
@@ -157,6 +168,8 @@ error: not inside a workspace: pass its branch, as in `octok logs --branch <bran
 ```
 
 ## Example: remove the logs
+
+`octok rm` deletes the logs of the workspace with it:
 
 ```console
 $ octok rm feat/new

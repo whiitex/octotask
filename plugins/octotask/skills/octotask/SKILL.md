@@ -43,7 +43,7 @@ For a single repository that is not in a project, use `git` alone.
 | 0 | Done. | |
 | 1 | Another error, such as a git command that failed. | Read `error.message`. |
 | 2 | The command is not written the way `octok` takes it. | Fix the command. |
-| 3 | A project, repository, branch, workspace, run command or documentation page it needs is not there. | Check the name with `octok status --json`. |
+| 3 | A project, repository, branch, workspace, run command, saved run or documentation page it needs is not there. | Check the name with `octok status --json`. |
 | 4 | Refused: it would lose work that exists nowhere else. | Commit and push, or ask the user. |
 | 5 | Refused: it conflicts with what exists. | Read `error.code`. |
 | 6 | At least one repository failed. The document is the normal one. | Read `error` in each entry of `repos`. |
@@ -177,7 +177,7 @@ Each line is one JSON document.
 The first one says whether anything started: it has an `event` `started`, or an `error` when nothing could start.
 Then comes `output` for every line a repository prints, and `exited` when one ends, with its `outcome`.
 Every run is saved on this machine, in the folder `logs` of `started`.
-After a failure, read `octok logs --json` first: `repos[].outcome` says how each repository ended, and `repos[].terminal` is the file of what it printed.
+After a failure, read `octok logs --branch <branch> --json` first: `repos[].outcome` says how each repository ended, and `repos[].terminal` is the file of what it printed.
 A log holds whatever a command printed, secrets included: quote only the lines that matter.
 Stop it with SIGINT. It then stops every repository and exits with 130.
 Inside a checkout, `octok up --json` alone starts the workspace of that folder.

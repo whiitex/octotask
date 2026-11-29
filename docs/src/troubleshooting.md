@@ -165,11 +165,12 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 | ``env values refer to each other in a loop: shop-backend.A -> shop-backend.B -> ...`` | `env_cycle`, 2 | Change one value of the chain so that it no longer reads the next. |
 | ``invalid env `<name>` of repo `<repo>`: <reason>`` | `invalid_env`, 2 | Follow the [rules](commands/up.md#rules) of names, values and templates. |
 | ``repo `shop-agent` has no worktree in workspace ...`` | `no_worktree`, 3 | See the next section. |
-| ``workspace `feat-login` has no run ...`` | `no_runs`, 3 | Start it with `octok up`. With a repository, none of the ten runs kept started it: `octok up <repo>` starts it. |
-| ``workspace `feat-login` has no run `<id>` `` | `run_not_found`, 3 | The id is the name of a folder in `~/.octotask/logs/<project>/<workspace>`, and only the ten last runs are kept. |
+| ``workspace `feat-login` has no run ...`` | `no_runs`, 3 | Start it with `octok up`, or with `octok up <repo>` for a repository that no [kept run](commands/logs.md) started. |
+| ``workspace `feat-login` has no run `<id>` `` | `run_not_found`, 3 | Use the id of a [kept run](commands/logs.md), or leave out `--run`. |
+| ``run `<id>` of workspace `feat-login` did not start repo `shop-backend` `` | `run_not_found`, 3 | Leave out `--run` to read the last run that started it. |
 
 `<repo> | ended (exit status: N)` says how each repository ended, and a repository whose setup failed is not started: read the output above its `$ <setup command>` line, which `octok logs <repo>` prints again.
-``warning: <path>: <reason>`` during `octok up` says that the run folder could not be written: the commands go on, and [Logs](commands/logs.md) says what is saved.
+``warning: <path>: <reason>`` during `octok up` says that a write to the run folder failed: the commands go on, and [Logs](commands/logs.md) says what is saved.
 See [Running](commands/up.md) for the exit codes.
 
 ```console
