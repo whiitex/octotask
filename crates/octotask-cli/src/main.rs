@@ -14,7 +14,7 @@ use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
     Editor, Error, Gh, Home, Location, NewRepo, NewWorkspace, OriginBranches, Project, Registry,
     RepoChanges, Result, Ssh, Stopper, WorkspaceRepoChanges, check_remote_branch,
-    checkout_workspace, create_workspace, dev_changes, fetch_repos, locate_workspace,
+    checkout_workspace, create_workspace, dev_changes, fetch_repos, find_run, locate_workspace,
     open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
     resolve_location, review_workspace, save_dev_changes, set_project_location, start_workspace,
     status, unregister_repo, update_repo, update_workspace_repo, workspace_name,
@@ -30,7 +30,7 @@ use prompts::{
 use utils::{
     LOCAL, Output, ProjectDocument, RepoDocument, Report, confirm, print_dev_changes,
     print_fetch_report, print_open_report, print_projects, print_pull_report, print_repos,
-    print_status, print_up_event, print_usage_failure, print_workspace, repo_label,
+    print_run, print_status, print_up_event, print_usage_failure, print_workspace, repo_label,
     report_exit_code,
 };
 
@@ -123,6 +123,17 @@ enum Command {
         /// Branch of the workspace (defaults to the workspace of the current directory)
         #[arg(short, long)]
         branch: Option<String>,
+    },
+    /// Show the last run of a workspace: how each repo ended and where its output is
+    Logs {
+        /// Key or alias of the repo whose output to print
+        repo: Option<String>,
+        /// Branch of the workspace (defaults to the workspace of the current directory)
+        #[arg(short, long)]
+        branch: Option<String>,
+        /// Run to show, as its folder is named (defaults to the last one)
+        #[arg(long, value_name = "ID")]
+        run: Option<String>,
     },
     /// Open each repo of a workspace in a window of an editor, on the machine where it lives
     ///
@@ -566,6 +577,22 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
         }
         Command::Up { repos, branch } => {
             return up(&registry, explicit_project, branch.as_deref(), &repos, out);
+        }
+        Command::Logs { repo, branch, run } => {
+            let usage = "octok logs --branch <branch>";
+            let (project_name, workspace) =
+                target_workspace(&registry, explicit_project, branch.as_deref(), usage)?;
+            let project = registry.load_project(&project_name)?;
+            let key = repo.map(|repo| project.resolve_repo(&repo).map(str::to_string));
+            let key = key.transpose()?;
+            let run = find_run(
+                registry.home(),
+                &project_name,
+                &workspace,
+                run.as_deref(),
+                key.as_deref(),
+            )?;
+            print_run(out, &run, key.as_deref())?;
         }
         Command::Open {
             editor,

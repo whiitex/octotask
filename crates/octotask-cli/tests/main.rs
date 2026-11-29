@@ -2787,6 +2787,197 @@ fn the_commands_on_the_other_machine_stop_when_octok_goes_silent() {
     up.finish();
 }
 
+/// The workspace `feat-login` with `frontend` (alias `web`), `backend` and `docs`, each run
+/// once by `octok up` with a command that ends in its own way.
+fn env_with_a_run() -> Env {
+    let env = Env::with_repos(&["frontend", "backend", "docs"]);
+    let commands = [
+        ("frontend", "echo hello"),
+        ("backend", "exit 3"),
+        // Kills the shell of octok that runs the command, as the OOM killer would.
+        ("docs", "kill -9 $PPID"),
+    ];
+    for (repo, run) in commands {
+        env.octok(&["repo", "set", repo, "--run", run])
+            .assert()
+            .success();
+    }
+    env.octok(&["repo", "set", "frontend", "--alias", "web"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env.octok(&["up", "--branch", "feat/login"])
+        .assert()
+        .code(1);
+    env
+}
+
+/// The folder of the last run of `feat-login`, as `latest` points at it.
+fn last_run_dir(env: &Env) -> PathBuf {
+    let runs = env.dir.path().join("logs/deeptree/feat-login");
+    runs.join(fs::read_link(runs.join("latest")).unwrap())
+}
+
+#[test]
+fn logs_shows_how_each_repo_of_the_last_run_ended() {
+    let env = env_with_a_run();
+    let run = last_run_dir(&env).display().to_string();
+
+    let stdout = env.stdout(&["logs", "--branch", "feat/login"]);
+
+    assert_eq!(
+        stdout.replace(&run, "<run>"),
+        "web      succeeded             <run>/repos/frontend/terminal.log\n\
+         backend  failed (exit code 3)  <run>/repos/backend/terminal.log\n\
+         docs     failed (signal 9)     <run>/repos/docs/terminal.log\n\
+         <run>\n"
+    );
+}
+
+#[test]
+fn logs_says_which_repos_are_running_and_which_were_interrupted() {
+    let sleeping = Sleeping::here();
+    let up = sleeping.up();
+    // The label and how the repo ended, from the row of the repo.
+    let how = || -> Vec<String> {
+        let stdout = sleeping.env.stdout(&["logs", "--branch", "feat/login"]);
+        let row = stdout.lines().next().unwrap();
+        row.split("  ").take(2).map(String::from).collect()
+    };
+
+    assert_eq!(how(), ["frontend", "running"]);
+    up.signal("-KILL");
+    up.finish();
+    assert_eq!(how(), ["frontend", "interrupted"]);
+    sleeping.assert_stopped();
+}
+
+#[test]
+fn logs_of_a_repo_prints_its_terminal_log() {
+    let env = env_with_a_run();
+
+    let stdout = env.stdout(&["logs", "web", "--branch", "feat/login"]);
+
+    assert_eq!(stdout, "$ echo hello\nhello\nended (exit status: 0)\n");
+}
+
+#[test]
+fn logs_takes_a_run_and_refuses_one_that_does_not_exist() {
+    let env = env_with_a_run();
+    let first = last_run_dir(&env);
+    env.octok(&["repo", "set", "web", "--run", "echo again"])
+        .assert()
+        .success();
+    env.octok(&["up", "web", "--branch", "feat/login"])
+        .assert()
+        .success();
+    let id = first.file_name().unwrap().to_str().unwrap();
+
+    let stdout = env.stdout(&["logs", "web", "--branch", "feat/login", "--run", id]);
+    assert_eq!(stdout, "$ echo hello\nhello\nended (exit status: 0)\n");
+    env.octok(&["logs", "--branch", "feat/login", "--run", "nope"])
+        .assert()
+        .code(3)
+        .stdout("")
+        .stderr("error: workspace `feat-login` has no run `nope`\n");
+}
+
+#[test]
+fn logs_json_describes_the_run_without_its_output() {
+    let env = env_with_a_run();
+    let run = last_run_dir(&env);
+    let terminal = |repo: &str| run.join("repos").join(repo).join("terminal.log");
+
+    let out = env
+        .octok(&["--json", "logs", "--branch", "feat/login"])
+        .output()
+        .unwrap();
+    let web = env.json(&["--json", "logs", "web", "--branch", "feat/login"]);
+
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(!stdout.contains("hello"), "{stdout}");
+    let document: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let names: Vec<&String> = document.as_object().unwrap().keys().collect();
+    assert_eq!(
+        names,
+        [
+            "schema",
+            "run",
+            "project",
+            "workspace",
+            "started",
+            "stopped",
+            "ended",
+            "repos",
+            "state",
+            "path"
+        ]
+    );
+    assert_eq!(document["run"], run.file_name().unwrap().to_str().unwrap());
+    assert_eq!(document["project"], "deeptree");
+    assert_eq!(document["workspace"], "feat-login");
+    assert_eq!(document["state"], "ended");
+    assert_eq!(document["path"], run.display().to_string());
+    let repos = document["repos"].as_array().unwrap();
+    let keys: Vec<&str> = repos
+        .iter()
+        .map(|repo| repo["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["frontend", "backend", "docs"]);
+    for repo in repos {
+        let key = repo["key"].as_str().unwrap();
+        assert_eq!(repo["terminal"], terminal(key).display().to_string());
+    }
+    assert_eq!(repos[0]["alias"], "web");
+    assert_eq!(repos[1]["outcome"], "failed");
+    assert_eq!(repos[1]["code"], 3);
+    assert_eq!(web["repos"].as_array().unwrap().len(), 1);
+    assert_eq!(web["repos"][0]["key"], "frontend");
+    assert_eq!(web["path"], document["path"]);
+}
+
+#[test]
+fn logs_without_a_run_says_how_to_start_one() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    env.octok(&["logs", "--branch", "feat/login"])
+        .assert()
+        .code(3)
+        .stdout("")
+        .stderr("error: workspace `feat-login` has no run: start one with `octok up`\n");
+    let (code, document) = env.document(&["--json", "logs", "frontend", "--branch", "feat/login"]);
+    assert_eq!(code, Some(3));
+    assert_eq!(document["error"]["code"], "no_runs");
+    assert_eq!(document["error"]["workspace"], "feat-login");
+    assert_eq!(document["error"]["repo"], "frontend");
+}
+
+#[test]
+fn logs_uses_the_workspace_of_the_current_directory() {
+    let env = env_with_a_run();
+    let run = last_run_dir(&env);
+
+    let out = env
+        .octok(&["logs"])
+        .current_dir(env.workspace_dir("feat-login").join("frontend"))
+        .output()
+        .unwrap();
+
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.ends_with(&format!("\n{}\n", run.display())),
+        "{stdout}"
+    );
+    env.octok(&["logs"])
+        .current_dir(env.dir.path())
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("octok logs --branch <branch>"));
+}
+
 #[test]
 fn open_opens_every_repo_of_the_workspace_in_its_own_window() {
     let env = env_with_workspace_on_two_machines();

@@ -1,5 +1,6 @@
 //! The run folder of `octok up`: what each repo printed and how the run went.
 
+use std::ffi::OsStr;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
@@ -54,6 +55,97 @@ impl Outcome {
     }
 }
 
+/// What `run.json` says about a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSummary {
+    pub run: String,
+    pub project: String,
+    pub workspace: String,
+    pub started: String,
+    pub stopped: Option<String>,
+    pub ended: Option<String>,
+    pub repos: Vec<RepoRun>,
+}
+
+/// What `run.json` says about one repo of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoRun {
+    pub key: String,
+    pub alias: Option<String>,
+    pub location: Option<String>,
+    pub branch: Option<String>,
+    pub commit: String,
+    pub ended: Option<String>,
+    pub outcome: Option<Outcome>,
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Running,
+    Ended,
+    /// Not ended and no `octok up` holds it: octok was killed.
+    Interrupted,
+}
+
+/// A run folder, as `octok logs` reads it.
+#[derive(Debug)]
+pub struct Run {
+    pub path: PathBuf,
+    pub state: RunState,
+    pub summary: RunSummary,
+}
+
+impl Run {
+    pub fn terminal_log(&self, key: &str) -> PathBuf {
+        terminal_path(&self.path, key)
+    }
+
+    fn read(path: PathBuf, summary: RunSummary) -> Result<Self> {
+        let state = if summary.ended.is_some() {
+            RunState::Ended
+        } else if is_live(&path)? {
+            RunState::Running
+        } else {
+            RunState::Interrupted
+        };
+        Ok(Self {
+            path,
+            state,
+            summary,
+        })
+    }
+}
+
+/// The run `id` of the workspace, or its last one; with `repo`, a key, the last one that started it.
+pub fn find_run(
+    home: &Home,
+    project: &str,
+    workspace: &str,
+    id: Option<&str>,
+    repo: Option<&str>,
+) -> Result<Run> {
+    let runs = runs(&home.workspace_logs_dir(project, workspace))?;
+    let candidates = match id {
+        Some(id) => vec![run_named(runs, workspace, id)?],
+        None => runs.into_iter().map(|(_, dir)| dir).collect(),
+    };
+    for dir in candidates {
+        match read_summary(&dir)? {
+            Some(summary) if repo.is_none_or(|key| summary.started_repo(key)) => {
+                return Run::read(dir, summary);
+            }
+            _ => {}
+        }
+    }
+    Err(Error::NoRuns {
+        workspace: workspace.to_string(),
+        repo: repo.map(str::to_string),
+    })
+}
+
 /// One repo about to start.
 pub(crate) struct RepoStart<'a> {
     pub(crate) key: &'a str,
@@ -61,32 +153,6 @@ pub(crate) struct RepoStart<'a> {
     pub(crate) host: Option<&'a str>,
     pub(crate) branch: Option<String>,
     pub(crate) commit: String,
-}
-
-/// What `run.json` says about a run.
-#[derive(Debug, Serialize)]
-pub(crate) struct RunSummary {
-    run: String,
-    project: String,
-    workspace: String,
-    started: String,
-    stopped: Option<String>,
-    ended: Option<String>,
-    repos: Vec<RepoRun>,
-}
-
-/// What `run.json` says about one repo of a run.
-#[derive(Debug, Serialize)]
-pub(crate) struct RepoRun {
-    key: String,
-    alias: Option<String>,
-    location: Option<String>,
-    branch: Option<String>,
-    commit: String,
-    ended: Option<String>,
-    outcome: Option<Outcome>,
-    code: Option<i32>,
-    signal: Option<i32>,
 }
 
 /// The run folder being written. It stays live, so never pruned, until it is dropped.
@@ -194,6 +260,10 @@ impl RunLog {
 }
 
 impl RunSummary {
+    fn started_repo(&self, key: &str) -> bool {
+        self.repos.iter().any(|repo| repo.key == key)
+    }
+
     fn new(
         id: &str,
         project: &str,
@@ -239,13 +309,12 @@ impl RepoRun {
 /// Among the runs that are not live, keeps the most recent ones, leaving room for a new run.
 fn prune_old_runs(runs: &[(RunOrder, PathBuf)]) -> Result<()> {
     let mut finished = Vec::new();
-    for (order, dir) in runs {
+    for (_, dir) in runs {
         if !is_live(dir)? {
-            finished.push((order, dir));
+            finished.push(dir);
         }
     }
-    finished.sort_by(|(a, _), (b, _)| b.cmp(a));
-    for (_, dir) in finished.into_iter().skip(KEPT_RUNS - 1) {
+    for dir in finished.into_iter().skip(KEPT_RUNS - 1) {
         match fs::remove_dir_all(dir) {
             // A folder not found was pruned first by another `octok up`.
             Err(source) if source.kind() != io::ErrorKind::NotFound => {
@@ -260,7 +329,7 @@ fn prune_old_runs(runs: &[(RunOrder, PathBuf)]) -> Result<()> {
     Ok(())
 }
 
-/// The run folders, each with the key that orders it. Anything else is left alone.
+/// The run folders, newest first, each with the key that orders it. Anything else is left alone.
 fn runs(runs_dir: &Path) -> Result<Vec<(RunOrder, PathBuf)>> {
     let io_error = |source| Error::Io {
         path: runs_dir.to_path_buf(),
@@ -279,7 +348,37 @@ fn runs(runs_dir: &Path) -> Result<Vec<(RunOrder, PathBuf)>> {
             runs.push((order, entry.path()));
         }
     }
+    runs.sort_by(|(a, _), (b, _)| b.cmp(a));
     Ok(runs)
+}
+
+/// The folder named `id`, compared with the names only so that `id` never leads elsewhere.
+fn run_named(runs: Vec<(RunOrder, PathBuf)>, workspace: &str, id: &str) -> Result<PathBuf> {
+    runs.into_iter()
+        .map(|(_, dir)| dir)
+        .find(|dir| dir.file_name() == Some(OsStr::new(id)))
+        .ok_or_else(|| Error::RunNotFound {
+            workspace: workspace.to_string(),
+            run: id.to_string(),
+        })
+}
+
+/// `None` for a folder without `run.json`: one that `octok up` is still creating, or failed to.
+fn read_summary(dir: &Path) -> Result<Option<RunSummary>> {
+    let path = dir.join(SUMMARY_FILE);
+    let text = match fs::read_to_string(&path) {
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+        text => text.map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?,
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| Error::Parse {
+            path,
+            message: error.to_string(),
+        })
 }
 
 /// The time of a run, then its `-N` suffix as a number: `20261129-145742-10` comes after `-9`.

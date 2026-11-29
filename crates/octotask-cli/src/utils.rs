@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::fmt::Display;
+use std::fs::File;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use octotask_core::{
     Checkout, CheckoutOutcome, Commit, DevChanges, Error, ErrorKind, FetchOutcome, NewWorkspace,
-    Opened, Project, PullOutcome, Registry, RepoResult, Result, Status, UpEvent, WorkspaceStatus,
+    Opened, Outcome, Project, PullOutcome, Registry, RepoResult, RepoRun, Result, Run, RunState,
+    Status, UpEvent, WorkspaceStatus,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -329,6 +331,16 @@ pub(crate) fn print_up_event(labels: &HashMap<String, String>, event: UpEvent) {
     }
 }
 
+/// As text, how each repo ended, or what the repo `key` printed; the document never holds a log.
+pub(crate) fn print_run(out: Output, run: &Run, key: Option<&str>) -> Result<()> {
+    let mut copied = Ok(());
+    out.result(&run_document(run, key), |_| match key {
+        Some(key) => copied = copy_to_stdout(&run.terminal_log(key)),
+        None => print_run_rows(run),
+    });
+    copied
+}
+
 /// Lists what is saved of the dev changes of each repo, as text with the diff of the
 /// tracked files when `with_diff`. The files git does not track are only named, in the
 /// document too: they hold secrets.
@@ -388,6 +400,75 @@ pub(crate) fn print_status(status: &Status) {
     println!();
     print_status_workspaces(status);
     print_orphan_caches(status);
+}
+
+/// `run.json` with the state, the folder and each terminal log of the run, `key` only when given.
+fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
+    let repos: Vec<serde_json::Value> = run
+        .summary
+        .repos
+        .iter()
+        .filter(|repo| key.is_none_or(|key| repo.key == key))
+        .map(|repo| {
+            let mut document = json!(repo);
+            document["terminal"] = json!(run.terminal_log(&repo.key));
+            document
+        })
+        .collect();
+    let mut document = json!(run.summary);
+    document["repos"] = json!(repos);
+    document["state"] = json!(run.state);
+    document["path"] = json!(run.path);
+    document
+}
+
+/// `<label>  <how it ended>  <terminal log>` for each repo, then the run folder.
+fn print_run_rows(run: &Run) {
+    let repos = &run.summary.repos;
+    let labels: Vec<&str> = repos
+        .iter()
+        .map(|repo| repo.alias.as_deref().unwrap_or(&repo.key))
+        .collect();
+    let ends: Vec<String> = repos
+        .iter()
+        .map(|repo| how_it_ended(repo, run.state))
+        .collect();
+    let label_width = max_width(labels.iter().copied());
+    let end_width = max_width(ends.iter().map(String::as_str));
+    for ((repo, label), end) in repos.iter().zip(labels).zip(ends) {
+        let terminal = run.terminal_log(&repo.key);
+        println!(
+            "{label:label_width$}  {end:end_width$}  {}",
+            terminal.display()
+        );
+    }
+    println!("{}", run.path.display());
+}
+
+/// A repo without an outcome is still running, or was when octok was killed.
+fn how_it_ended(repo: &RepoRun, state: RunState) -> String {
+    match repo.outcome {
+        None if state == RunState::Running => "running".into(),
+        None => "interrupted".into(),
+        Some(Outcome::Succeeded) => "succeeded".into(),
+        Some(Outcome::Failed) => match (repo.code, repo.signal) {
+            (Some(code), _) => format!("failed (exit code {code})"),
+            (None, Some(signal)) => format!("failed (signal {signal})"),
+            (None, None) => "failed".into(),
+        },
+        Some(Outcome::Stopped) => "stopped".into(),
+        Some(Outcome::Killed) => "killed".into(),
+    }
+}
+
+fn copy_to_stdout(path: &Path) -> Result<()> {
+    let io_error = |source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let mut file = File::open(path).map_err(io_error)?;
+    io::copy(&mut file, &mut io::stdout().lock()).map_err(io_error)?;
+    Ok(())
 }
 
 /// One JSON document on one line of stdout: `value` with the version of the documents.
