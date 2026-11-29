@@ -579,20 +579,14 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             return up(&registry, explicit_project, branch.as_deref(), &repos, out);
         }
         Command::Logs { repo, branch, run } => {
-            let usage = "octok logs --branch <branch>";
-            let (project_name, workspace) =
-                target_workspace(&registry, explicit_project, branch.as_deref(), usage)?;
-            let project = registry.load_project(&project_name)?;
-            let key = repo.map(|repo| project.resolve_repo(&repo).map(str::to_string));
-            let key = key.transpose()?;
-            let run = find_run(
-                registry.home(),
-                &project_name,
-                &workspace,
+            logs(
+                &registry,
+                explicit_project,
+                branch.as_deref(),
+                repo.as_deref(),
                 run.as_deref(),
-                key.as_deref(),
+                out,
             )?;
-            print_run(out, &run, key.as_deref())?;
         }
         Command::Open {
             editor,
@@ -1074,6 +1068,23 @@ fn up(
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Shows the run `run` of the workspace, or its last one; with `repo`, what that repo printed.
+fn logs(
+    registry: &Registry,
+    explicit_project: Option<&str>,
+    branch: Option<&str>,
+    repo: Option<&str>,
+    run: Option<&str>,
+    out: Output,
+) -> Result<()> {
+    let usage = "octok logs --branch <branch>";
+    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let project = registry.load_project(&project_name)?;
+    let key = repo.map(|repo| project.resolve_repo(repo)).transpose()?;
+    let run = find_run(registry.home(), &project, &workspace, run, key)?;
+    print_run(out, &run, key)
 }
 
 fn open_editor(

@@ -121,6 +121,18 @@ fn assert_stopped(pid_file: &Path) {
 }
 
 #[test]
+fn a_warning_is_an_event_with_its_message() {
+    let warning = UpEvent::Warning {
+        message: "/logs/run.json: Permission denied",
+    };
+
+    assert_eq!(
+        serde_json::to_value(warning).unwrap(),
+        serde_json::json!({"event": "warning", "message": "/logs/run.json: Permission denied"})
+    );
+}
+
+#[test]
 fn up_runs_each_command_in_its_checkout_and_reports_output_and_exit() {
     let fx = workspace_with_commands(&[
         (

@@ -27,7 +27,7 @@ pub enum UpEvent<'a> {
         status: ExitStatus,
         outcome: Outcome,
     },
-    /// The run folder could not be written: the commands go on, and it is not written again.
+    /// Something about the logs failed: the commands go on.
     Warning { message: &'a str },
 }
 
@@ -48,8 +48,8 @@ pub struct Running {
     messages: Receiver<Message>,
     sender: Sender<Message>,
     log: RunLog,
-    /// Set at the first write error of `log`, after which it is not written again.
-    log_failed: bool,
+    /// Set at the first write error of `log`: only that one is reported.
+    warned: bool,
 }
 
 /// Asks the commands of a workspace to stop, from any thread.
@@ -93,7 +93,7 @@ pub fn start_workspace(
         messages,
         sender,
         log,
-        log_failed: false,
+        warned: false,
     })
 }
 
@@ -166,17 +166,17 @@ impl Running {
         all_succeeded
     }
 
-    /// Writes to the run folder, reporting its first failure as a warning and trying no write after it.
+    /// Writes to the run folder, reporting only its first failure as a warning: every later
+    /// write is still tried.
     fn record(
         &mut self,
         on_event: &mut impl FnMut(UpEvent),
         write: impl FnOnce(&mut RunLog) -> Result<()>,
     ) {
-        if self.log_failed {
-            return;
-        }
-        if let Err(error) = write(&mut self.log) {
-            self.log_failed = true;
+        if let Err(error) = write(&mut self.log)
+            && !self.warned
+        {
+            self.warned = true;
             on_event(UpEvent::Warning {
                 message: &error.to_string(),
             });
@@ -230,9 +230,9 @@ fn repo_starts<'a>(to_run: &'a [(Member, Commands)]) -> Result<Vec<RepoStart<'a>
             Ok(RepoStart {
                 key: member.key,
                 alias: member.repo.alias.as_deref(),
-                host: member.location.host(),
+                location: member.location.to_string(),
                 branch: git.current_branch()?,
-                commit: git.full_hash("HEAD")?,
+                head: git.full_hash("HEAD")?,
             })
         })
         .collect()

@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use octotask_core::{Error, Outcome, RunState, UpEvent, find_run, start_workspace};
@@ -142,9 +143,10 @@ fn a_run_writes_what_each_repo_printed_and_how_it_ended() {
     {
         assert_eq!(repo["key"], key);
         assert_eq!(repo["alias"], Value::Null);
-        assert_eq!(repo["location"], Value::Null);
+        assert_eq!(repo["location"], "local");
         assert_eq!(repo["branch"], "feat/login");
-        assert_eq!(repo["commit"], head(&checkout(&fx, key), "HEAD"));
+        assert_eq!(repo["head"], head(&checkout(&fx, key), "HEAD"));
+        assert_eq!(repo.get("commit"), None);
         assert_rfc3339_in_seconds(&repo["ended"]);
         assert_eq!(repo["outcome"], outcome);
         assert_eq!(repo["code"], code);
@@ -233,6 +235,20 @@ fn a_live_run_is_never_deleted() {
 }
 
 #[test]
+fn an_old_run_that_cannot_be_deleted_does_not_stop_the_next_start() {
+    let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
+    let started: Vec<String> = (0..10).map(|_| one_run(&fx)).collect();
+    let locked = workspace_logs(&fx).join(&started[0]).join("repos/api");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]);
+
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    result.unwrap().wait(|_| {});
+    assert!(locked.exists());
+}
+
+#[test]
 fn a_log_folder_that_cannot_be_created_starts_nothing() {
     let fx = workspace_with_commands(&[("api", Some("touch started"))]);
     fs::write(fx.home_dir().join("logs"), "not a folder").unwrap();
@@ -269,12 +285,46 @@ fn a_run_folder_deleted_meanwhile_gives_one_warning() {
 }
 
 #[test]
+fn a_run_goes_on_being_written_after_a_failed_write() {
+    let fx = workspace_with_commands(&[
+        ("api", Some(SLEEP_IN_BACKGROUND)),
+        ("web", Some("sleep 300")),
+    ]);
+    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let run = running.logs().to_path_buf();
+    let stopper = running.stopper();
+    let mut seen = Seen::default();
+    let set_mode = |mode| fs::set_permissions(&run, fs::Permissions::from_mode(mode)).unwrap();
+
+    // The stop cannot be written in `run.json`, and the ends after it can.
+    running.wait(|event| {
+        match event {
+            UpEvent::Output { line: "ready", .. } => {
+                set_mode(0o555);
+                stopper.stop();
+            }
+            UpEvent::Warning { .. } => set_mode(0o755),
+            _ => {}
+        }
+        seen.record(event);
+    });
+
+    assert_eq!(seen.warnings.len(), 1, "{:?}", seen.warnings);
+    let found = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
+    assert_eq!(found.state, RunState::Ended);
+    assert!(found.summary.stopped.is_some());
+    for repo in &found.summary.repos {
+        assert_eq!(repo.outcome, Some(Outcome::Stopped), "{}", repo.key);
+    }
+}
+
+#[test]
 fn the_last_run_is_found_with_its_state() {
     let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
     one_run(&fx);
     let last = one_run(&fx);
 
-    let run = find_run(&fx.home(), PROJECT, WORKSPACE, None, None).unwrap();
+    let run = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
 
     assert_eq!(run.path, workspace_logs(&fx).join(&last));
     assert_eq!(run.state, RunState::Ended);
@@ -294,7 +344,7 @@ fn a_run_in_progress_is_running_and_a_killed_one_is_interrupted() {
     let fx = workspace_with_commands(&[("api", Some("sleep 300"))]);
     let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
 
-    let live = find_run(&fx.home(), PROJECT, WORKSPACE, None, None).unwrap();
+    let live = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
     assert_eq!(live.state, RunState::Running);
     drop(running);
 
@@ -306,8 +356,25 @@ fn a_run_in_progress_is_running_and_a_killed_one_is_interrupted() {
     summary["run"] = "20990101-000000".into();
     fs::write(killed.join("run.json"), summary.to_string()).unwrap();
 
-    let run = find_run(&fx.home(), PROJECT, WORKSPACE, None, None).unwrap();
+    let run = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
     assert_eq!(run.path, killed);
+    assert_eq!(run.state, RunState::Interrupted);
+}
+
+#[test]
+fn a_probe_at_the_same_time_does_not_make_a_killed_run_running() {
+    let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
+    one_run(&fx);
+    // What octok leaves when it is killed: no `ended`, and a lock nobody holds.
+    let killed = last_run(&fx);
+    let mut summary = run_json(&killed);
+    summary["ended"] = Value::Null;
+    fs::write(killed.join("run.json"), summary.to_string()).unwrap();
+    let probe = fs::File::open(killed.join("run.lock")).unwrap();
+    probe.lock_shared().unwrap();
+
+    let run = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
+
     assert_eq!(run.state, RunState::Interrupted);
 }
 
@@ -317,28 +384,41 @@ fn a_run_is_found_by_id() {
     let first = one_run(&fx);
     one_run(&fx);
 
-    let run = find_run(&fx.home(), PROJECT, WORKSPACE, Some(&first), None).unwrap();
+    let run = find_run(&fx.home(), &fx.project(), WORKSPACE, Some(&first), None).unwrap();
 
     assert_eq!(run.path, workspace_logs(&fx).join(&first));
     assert_eq!(run.summary.run, first);
 }
 
 #[test]
-fn an_unknown_or_escaping_run_id_is_not_found() {
+fn a_run_id_without_a_run_is_not_found() {
     let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
     one_run(&fx);
     // Where `../../x` leads from the runs of the workspace, if it were a path.
     let outside = fx.home_dir().join("logs").join("x");
     fs::create_dir_all(&outside).unwrap();
     fs::copy(last_run(&fx).join("run.json"), outside.join("run.json")).unwrap();
+    // A folder that `octok up` is still creating, or failed to.
+    let unwritten = "20990101-000000";
+    fs::create_dir(workspace_logs(&fx).join(unwritten)).unwrap();
 
-    for id in ["nope", "../../x"] {
-        let error = find_run(&fx.home(), PROJECT, WORKSPACE, Some(id), None).unwrap_err();
+    for id in ["nope", "../../x", unwritten] {
+        for of in [None, Some("api")] {
+            let error = find_run(&fx.home(), &fx.project(), WORKSPACE, Some(id), of).unwrap_err();
 
-        let Error::RunNotFound { workspace, run } = &error else {
-            panic!("{error}");
-        };
-        assert_eq!((workspace.as_str(), run.as_str()), (WORKSPACE, id));
+            let Error::RunNotFound {
+                workspace,
+                run,
+                repo,
+            } = &error
+            else {
+                panic!("{error}");
+            };
+            assert_eq!(
+                (workspace.as_str(), run.as_str(), repo.as_deref()),
+                (WORKSPACE, id, None)
+            );
+        }
     }
 }
 
@@ -346,18 +426,38 @@ fn an_unknown_or_escaping_run_id_is_not_found() {
 fn the_last_run_of_a_repo_skips_the_runs_that_did_not_start_it() {
     let fx = workspace_with_commands(&[("api", Some("echo hi")), ("web", Some("echo hi"))]);
     let of_api = one_run_of(&fx, &["api"]);
+    one_run_of(&fx, &["web"]);
+
+    let run = find_run(&fx.home(), &fx.project(), WORKSPACE, None, Some("api")).unwrap();
+
+    assert_eq!(run.summary.run, of_api);
+}
+
+#[test]
+fn a_run_id_that_did_not_start_the_repo_says_so() {
+    let fx = workspace_with_commands(&[("api", Some("echo hi")), ("web", Some("echo hi"))]);
     let of_web = one_run_of(&fx, &["web"]);
 
-    let run = find_run(&fx.home(), PROJECT, WORKSPACE, None, Some("api")).unwrap();
-    assert_eq!(run.summary.run, of_api);
+    let error = find_run(
+        &fx.home(),
+        &fx.project(),
+        WORKSPACE,
+        Some(&of_web),
+        Some("api"),
+    )
+    .unwrap_err();
 
-    let error = find_run(&fx.home(), PROJECT, WORKSPACE, Some(&of_web), Some("api")).unwrap_err();
-    let Error::NoRuns { workspace, repo } = &error else {
+    let Error::RunNotFound {
+        workspace,
+        run,
+        repo,
+    } = &error
+    else {
         panic!("{error}");
     };
     assert_eq!(
-        (workspace.as_str(), repo.as_deref()),
-        (WORKSPACE, Some("api"))
+        (workspace.as_str(), run.as_str(), repo.as_deref()),
+        (WORKSPACE, of_web.as_str(), Some("api"))
     );
 }
 
@@ -366,7 +466,7 @@ fn a_workspace_without_runs_has_none() {
     let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
 
     for repo in [None, Some("api")] {
-        let error = find_run(&fx.home(), PROJECT, WORKSPACE, None, repo).unwrap_err();
+        let error = find_run(&fx.home(), &fx.project(), WORKSPACE, None, repo).unwrap_err();
 
         let Error::NoRuns {
             workspace,

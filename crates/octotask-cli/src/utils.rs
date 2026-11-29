@@ -333,12 +333,13 @@ pub(crate) fn print_up_event(labels: &HashMap<String, String>, event: UpEvent) {
 
 /// As text, how each repo ended, or what the repo `key` printed; the document never holds a log.
 pub(crate) fn print_run(out: Output, run: &Run, key: Option<&str>) -> Result<()> {
-    let mut copied = Ok(());
-    out.result(&run_document(run, key), |_| match key {
-        Some(key) => copied = copy_to_stdout(&run.terminal_log(key)),
-        None => print_run_rows(run),
-    });
-    copied
+    match key {
+        Some(key) if !out.json => copy_to_stdout(&run.terminal_log(key)),
+        _ => {
+            out.result(&run_document(run, key), |_| print_run_rows(run));
+            Ok(())
+        }
+    }
 }
 
 /// Lists what is saved of the dev changes of each repo, as text with the diff of the
@@ -425,10 +426,7 @@ fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
 /// `<label>  <how it ended>  <terminal log>` for each repo, then the run folder.
 fn print_run_rows(run: &Run) {
     let repos = &run.summary.repos;
-    let labels: Vec<&str> = repos
-        .iter()
-        .map(|repo| repo.alias.as_deref().unwrap_or(&repo.key))
-        .collect();
+    let labels: Vec<&str> = repos.iter().map(RepoRun::label).collect();
     let ends: Vec<String> = repos
         .iter()
         .map(|repo| how_it_ended(repo, run.state))

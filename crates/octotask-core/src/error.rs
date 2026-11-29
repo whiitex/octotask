@@ -148,8 +148,13 @@ pub enum Error {
         workspace: String,
         repo: Option<String>,
     },
-    #[error("workspace `{workspace}` has no run `{run}`")]
-    RunNotFound { workspace: String, run: String },
+    /// `repo` is set when the run exists but did not start it.
+    #[error("{}", run_not_found(.workspace, .run, .repo))]
+    RunNotFound {
+        workspace: String,
+        run: String,
+        repo: Option<String>,
+    },
     #[error(
         "the dev changes of `{repo}` no longer apply to: {}\nThe branch changed the same lines, or lacks those files. `--allow-stale-dev` creates the workspace with those files as they are in git: make the dev changes again there, then run `octok dev save`.",
         .files.join(", ")
@@ -381,9 +386,14 @@ impl Error {
             Self::NoRuns { workspace, repo } => {
                 ("no_runs", json!({"workspace": workspace, "repo": repo}))
             }
-            Self::RunNotFound { workspace, run } => {
-                ("run_not_found", json!({"workspace": workspace, "run": run}))
-            }
+            Self::RunNotFound {
+                workspace,
+                run,
+                repo,
+            } => (
+                "run_not_found",
+                json!({"workspace": workspace, "run": run, "repo": repo}),
+            ),
             Self::StaleDevChanges { repo, files } => {
                 ("stale_dev_changes", json!({"repo": repo, "files": files}))
             }
@@ -442,6 +452,13 @@ fn of_repo(repo: &Option<String>) -> String {
     match repo {
         Some(key) => format!(" of repo `{key}`"),
         None => String::new(),
+    }
+}
+
+fn run_not_found(workspace: &str, run: &str, repo: &Option<String>) -> String {
+    match repo {
+        Some(key) => format!("run `{run}` of workspace `{workspace}` did not start repo `{key}`"),
+        None => format!("workspace `{workspace}` has no run `{run}`"),
     }
 }
 

@@ -94,19 +94,36 @@ fn a_workspace_without_runs_says_how_to_start_one() {
 
 #[test]
 fn an_unknown_run_is_named() {
-    let error = Error::RunNotFound {
+    let no_run = Error::RunNotFound {
         workspace: "feat-login".to_string(),
         run: "20261129-145742".to_string(),
+        repo: None,
+    };
+    let not_of_repo = Error::RunNotFound {
+        workspace: "feat-login".to_string(),
+        run: "20261129-145742".to_string(),
+        repo: Some("backend".to_string()),
     };
 
-    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(no_run.kind(), ErrorKind::NotFound);
     assert_eq!(
-        serde_json::to_value(&error).unwrap(),
+        serde_json::to_value(&no_run).unwrap(),
         json!({
             "code": "run_not_found",
             "message": "workspace `feat-login` has no run `20261129-145742`",
             "workspace": "feat-login",
             "run": "20261129-145742",
+            "repo": null,
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&not_of_repo).unwrap(),
+        json!({
+            "code": "run_not_found",
+            "message": "run `20261129-145742` of workspace `feat-login` did not start repo `backend`",
+            "workspace": "feat-login",
+            "run": "20261129-145742",
+            "repo": "backend",
         })
     );
 }

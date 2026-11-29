@@ -11,8 +11,9 @@ use std::process::ExitStatus;
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 
-use crate::utils::{lock_exclusive, write_atomic_in_existing_dir};
-use crate::{Error, Home, Result};
+use super::workspace::members_of_existing;
+use crate::utils::{create_parent, lock_exclusive, write_atomic_in_existing_dir};
+use crate::{Error, Home, Project, Result};
 
 /// Runs kept per workspace, the new one included.
 const KEPT_RUNS: usize = 10;
@@ -72,9 +73,11 @@ pub struct RunSummary {
 pub struct RepoRun {
     pub key: String,
     pub alias: Option<String>,
-    pub location: Option<String>,
+    /// `local`, or `<host>:<path>`, as in every document.
+    pub location: String,
     pub branch: Option<String>,
-    pub commit: String,
+    /// The full hash of `HEAD` at the start.
+    pub head: String,
     pub ended: Option<String>,
     pub outcome: Option<Outcome>,
     pub code: Option<i32>,
@@ -103,7 +106,7 @@ impl Run {
         terminal_path(&self.path, key)
     }
 
-    fn read(path: PathBuf, summary: RunSummary) -> Result<Self> {
+    fn with_state(path: PathBuf, summary: RunSummary) -> Result<Self> {
         let state = if summary.ended.is_some() {
             RunState::Ended
         } else if is_live(&path)? {
@@ -122,37 +125,25 @@ impl Run {
 /// The run `id` of the workspace, or its last one; with `repo`, a key, the last one that started it.
 pub fn find_run(
     home: &Home,
-    project: &str,
+    project: &Project,
     workspace: &str,
     id: Option<&str>,
     repo: Option<&str>,
 ) -> Result<Run> {
-    let runs = runs(&home.workspace_logs_dir(project, workspace))?;
-    let candidates = match id {
-        Some(id) => vec![run_named(runs, workspace, id)?],
-        None => runs.into_iter().map(|(_, dir)| dir).collect(),
-    };
-    for dir in candidates {
-        match read_summary(&dir)? {
-            Some(summary) if repo.is_none_or(|key| summary.started_repo(key)) => {
-                return Run::read(dir, summary);
-            }
-            _ => {}
-        }
+    let runs = list_runs(&home.workspace_logs_dir(&project.name, workspace))?;
+    match id {
+        Some(id) => run_by_id(runs, workspace, id, repo),
+        None => last_run(home, project, runs, workspace, repo),
     }
-    Err(Error::NoRuns {
-        workspace: workspace.to_string(),
-        repo: repo.map(str::to_string),
-    })
 }
 
 /// One repo about to start.
 pub(crate) struct RepoStart<'a> {
     pub(crate) key: &'a str,
     pub(crate) alias: Option<&'a str>,
-    pub(crate) host: Option<&'a str>,
+    pub(crate) location: String,
     pub(crate) branch: Option<String>,
-    pub(crate) commit: String,
+    pub(crate) head: String,
 }
 
 /// The run folder being written. It stays live, so never pruned, until it is dropped.
@@ -160,9 +151,15 @@ pub(crate) struct RunLog {
     dir: PathBuf,
     summary: RunSummary,
     labels: Vec<String>,
-    terminals: Vec<File>,
-    timeline: File,
+    terminals: Vec<LogFile>,
+    timeline: LogFile,
     _lock: File,
+}
+
+/// A log file, with its path for the errors.
+struct LogFile {
+    file: File,
+    path: PathBuf,
 }
 
 impl RunLog {
@@ -174,19 +171,20 @@ impl RunLog {
         repos: &[RepoStart],
     ) -> Result<Self> {
         let runs_dir = home.workspace_logs_dir(project, workspace);
-        let runs = runs(&runs_dir)?;
-        prune_old_runs(&runs)?;
+        let runs = list_runs(&runs_dir)?;
+        prune_old_runs(&runs);
         let started = ZonedDateTime::now();
         let (id, dir) = create_run_dir(&runs_dir, &started, &runs)?;
         let lock = lock_exclusive(&dir.join(LOCK_FILE))?;
         let terminals = repos
             .iter()
-            .map(|repo| create_file(&terminal_path(&dir, repo.key)))
+            .map(|repo| LogFile::create(terminal_path(&dir, repo.key)))
             .collect::<Result<_>>()?;
-        let timeline = create_file(&dir.join(TIMELINE_FILE))?;
+        let timeline = LogFile::create(dir.join(TIMELINE_FILE))?;
+        let summary = RunSummary::new(&id, project, workspace, &started, repos);
         let log = Self {
-            summary: RunSummary::new(&id, project, workspace, &started, repos),
-            labels: labels(repos),
+            labels: labels(&summary.repos),
+            summary,
             terminals,
             timeline,
             dir,
@@ -218,15 +216,17 @@ impl RunLog {
         self.write_summary()
     }
 
+    /// Records the end first, so a later `run.json` has it even if this write fails.
     pub(crate) fn exited(
         &mut self,
         index: usize,
         status: ExitStatus,
         outcome: Outcome,
     ) -> Result<()> {
-        self.write_line(index, &outcome.describe(status))?;
         self.summary.repos[index].end(status, outcome);
-        self.write_summary()
+        let line = self.write_line(index, &outcome.describe(status));
+        let summary = self.write_summary();
+        line.and(summary)
     }
 
     pub(crate) fn finish(&mut self) -> Result<()> {
@@ -234,13 +234,13 @@ impl RunLog {
         self.write_summary()
     }
 
-    /// One `write_all` per line and no buffer, so a reader of the files never waits for a flush.
+    /// Tries both files, returning the first error.
     fn write_line(&mut self, index: usize, line: &str) -> Result<()> {
-        let terminal = terminal_path(&self.dir, &self.summary.repos[index].key);
-        write_all(&mut self.terminals[index], &terminal, &format!("{line}\n"))?;
+        let terminal = self.terminals[index].write(&format!("{line}\n"));
         let time = ZonedDateTime::now().strftime("%H:%M:%S%.3f");
         let entry = format!("{time} {} | {line}\n", self.labels[index]);
-        write_all(&mut self.timeline, &self.dir.join(TIMELINE_FILE), &entry)
+        let timeline = self.timeline.write(&entry);
+        terminal.and(timeline)
     }
 
     fn write_summary(&self) -> Result<()> {
@@ -284,13 +284,18 @@ impl RunSummary {
 }
 
 impl RepoRun {
+    /// The alias, or the key.
+    pub fn label(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.key)
+    }
+
     fn new(repo: &RepoStart) -> Self {
         Self {
             key: repo.key.to_string(),
             alias: repo.alias.map(str::to_string),
-            location: repo.host.map(str::to_string),
+            location: repo.location.clone(),
             branch: repo.branch.clone(),
-            commit: repo.commit.clone(),
+            head: repo.head.clone(),
             ended: None,
             outcome: None,
             code: None,
@@ -307,30 +312,19 @@ impl RepoRun {
 }
 
 /// Among the runs that are not live, keeps the most recent ones, leaving room for a new run.
-fn prune_old_runs(runs: &[(RunOrder, PathBuf)]) -> Result<()> {
-    let mut finished = Vec::new();
-    for (_, dir) in runs {
-        if !is_live(dir)? {
-            finished.push(dir);
-        }
+/// A run that cannot be probed or deleted is left for the next start to try again.
+fn prune_old_runs(runs: &[RunDir]) {
+    let finished = runs
+        .iter()
+        .map(|run| &run.path)
+        .filter(|dir| matches!(is_live(dir), Ok(false)));
+    for dir in finished.skip(KEPT_RUNS - 1) {
+        let _ = fs::remove_dir_all(dir);
     }
-    for dir in finished.into_iter().skip(KEPT_RUNS - 1) {
-        match fs::remove_dir_all(dir) {
-            // A folder not found was pruned first by another `octok up`.
-            Err(source) if source.kind() != io::ErrorKind::NotFound => {
-                return Err(Error::Io {
-                    path: dir.clone(),
-                    source,
-                });
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
-/// The run folders, newest first, each with the key that orders it. Anything else is left alone.
-fn runs(runs_dir: &Path) -> Result<Vec<(RunOrder, PathBuf)>> {
+/// The run folders, newest first. Anything else is left alone.
+fn list_runs(runs_dir: &Path) -> Result<Vec<RunDir>> {
     let io_error = |source| Error::Io {
         path: runs_dir.to_path_buf(),
         source,
@@ -342,25 +336,57 @@ fn runs(runs_dir: &Path) -> Result<Vec<(RunOrder, PathBuf)>> {
     let mut runs = Vec::new();
     for entry in entries {
         let entry = entry.map_err(io_error)?;
-        let is_dir = entry.file_type().map_err(io_error)?.is_dir();
-        let order = entry.file_name().to_str().and_then(run_order);
-        if let (true, Some(order)) = (is_dir, order) {
-            runs.push((order, entry.path()));
+        if entry.file_type().map_err(io_error)?.is_dir()
+            && let Some(run) = RunDir::parse(entry.path())
+        {
+            runs.push(run);
         }
     }
-    runs.sort_by(|(a, _), (b, _)| b.cmp(a));
+    runs.sort_by(|a, b| b.cmp(a));
     Ok(runs)
 }
 
-/// The folder named `id`, compared with the names only so that `id` never leads elsewhere.
-fn run_named(runs: Vec<(RunOrder, PathBuf)>, workspace: &str, id: &str) -> Result<PathBuf> {
-    runs.into_iter()
-        .map(|(_, dir)| dir)
-        .find(|dir| dir.file_name() == Some(OsStr::new(id)))
-        .ok_or_else(|| Error::RunNotFound {
-            workspace: workspace.to_string(),
-            run: id.to_string(),
-        })
+/// The run folder named `id`, compared with the names only so that `id` never leads elsewhere.
+fn run_by_id(runs: Vec<RunDir>, workspace: &str, id: &str, repo: Option<&str>) -> Result<Run> {
+    let not_found = |repo: Option<&str>| Error::RunNotFound {
+        workspace: workspace.to_string(),
+        run: id.to_string(),
+        repo: repo.map(str::to_string),
+    };
+    let dir = runs
+        .into_iter()
+        .map(|run| run.path)
+        .find(|path| path.file_name() == Some(OsStr::new(id)))
+        .ok_or_else(|| not_found(None))?;
+    let summary = read_summary(&dir)?.ok_or_else(|| not_found(None))?;
+    if repo.is_some_and(|key| !summary.started_repo(key)) {
+        return Err(not_found(repo));
+    }
+    Run::with_state(dir, summary)
+}
+
+/// The last run, or the last one that started `repo`.
+fn last_run(
+    home: &Home,
+    project: &Project,
+    runs: Vec<RunDir>,
+    workspace: &str,
+    repo: Option<&str>,
+) -> Result<Run> {
+    for run in runs {
+        match read_summary(&run.path)? {
+            Some(summary) if repo.is_none_or(|key| summary.started_repo(key)) => {
+                return Run::with_state(run.path, summary);
+            }
+            _ => {}
+        }
+    }
+    // Only now, so that reading a run never reaches another machine.
+    members_of_existing(home, project, workspace)?;
+    Err(Error::NoRuns {
+        workspace: workspace.to_string(),
+        repo: repo.map(str::to_string),
+    })
 }
 
 /// `None` for a folder without `run.json`: one that `octok up` is still creating, or failed to.
@@ -381,29 +407,41 @@ fn read_summary(dir: &Path) -> Result<Option<RunSummary>> {
         })
 }
 
-/// The time of a run, then its `-N` suffix as a number: `20261129-145742-10` comes after `-9`.
-type RunOrder = (String, u32);
-
-fn run_order(id: &str) -> Option<RunOrder> {
-    let time = id.get(..15)?;
-    let suffix = match &id[15..] {
-        "" => 1,
-        rest => {
-            let digits = rest.strip_prefix('-')?;
-            if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            digits.parse().ok().filter(|suffix| *suffix >= 2)?
-        }
-    };
-    let is_time = time.char_indices().all(|(index, char)| match index {
-        8 => char == '-',
-        _ => char.is_ascii_digit(),
-    });
-    is_time.then(|| (time.to_string(), suffix))
+/// A run folder. They sort in the order of their start: the time, then the `-N` suffix as a
+/// number, so `20261129-145742-10` comes after `-9`.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct RunDir {
+    time: String,
+    suffix: u32,
+    path: PathBuf,
 }
 
-/// Whether another `RunLog` holds the lock of the run.
+impl RunDir {
+    /// `None` when the name of `path` is not a run id.
+    fn parse(path: PathBuf) -> Option<Self> {
+        let id = path.file_name()?.to_str()?;
+        let time = id.get(..15)?;
+        let suffix = match &id[15..] {
+            "" => 1,
+            rest => {
+                let digits = rest.strip_prefix('-')?;
+                if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                digits.parse().ok().filter(|suffix| *suffix >= 2)?
+            }
+        };
+        let is_time = time.char_indices().all(|(index, char)| match index {
+            8 => char == '-',
+            _ => char.is_ascii_digit(),
+        });
+        let time = is_time.then(|| time.to_string())?;
+        Some(Self { time, suffix, path })
+    }
+}
+
+/// Whether a `RunLog` holds the lock of the run. The probe is shared, so two probes never see
+/// each other as the `RunLog`.
 fn is_live(dir: &Path) -> Result<bool> {
     let path = dir.join(LOCK_FILE);
     let lock = match File::open(&path) {
@@ -413,30 +451,26 @@ fn is_live(dir: &Path) -> Result<bool> {
             source,
         })?,
     };
-    match lock.try_lock() {
+    match lock.try_lock_shared() {
         Ok(()) => Ok(false),
         Err(TryLockError::WouldBlock) => Ok(true),
         Err(TryLockError::Error(source)) => Err(Error::Io { path, source }),
     }
 }
 
-/// Creates the folder of a new run, named after `started`. The `-N` suffix is above the one of
-/// every run of that second, pruned ones included, so the new run is always the most recent.
+/// Creates the folder of a new run, with a suffix above every run of its second, pruned ones included.
 fn create_run_dir(
     runs_dir: &Path,
     started: &ZonedDateTime,
-    runs: &[(RunOrder, PathBuf)],
+    runs: &[RunDir],
 ) -> Result<(String, PathBuf)> {
     fs::create_dir_all(runs_dir).map_err(|source| Error::Io {
         path: runs_dir.to_path_buf(),
         source,
     })?;
     let time = started.strftime("%Y%m%d-%H%M%S").to_string();
-    let same_second = runs.iter().filter(|((run_time, _), _)| *run_time == time);
-    let mut suffix = same_second
-        .map(|((_, suffix), _)| suffix + 1)
-        .max()
-        .unwrap_or(1);
+    let same_second = runs.iter().filter(|run| run.time == time);
+    let mut suffix = same_second.map(|run| run.suffix + 1).max().unwrap_or(1);
     loop {
         let id = match suffix {
             1 => time.clone(),
@@ -469,11 +503,8 @@ fn point_latest_at(runs_dir: &Path, id: &str) -> Result<()> {
     })
 }
 
-fn labels(repos: &[RepoStart]) -> Vec<String> {
-    let names: Vec<&str> = repos
-        .iter()
-        .map(|repo| repo.alias.unwrap_or(repo.key))
-        .collect();
+fn labels(repos: &[RepoRun]) -> Vec<String> {
+    let names: Vec<&str> = repos.iter().map(RepoRun::label).collect();
     let width = names.iter().map(|name| name.len()).max().unwrap_or(0);
     names.iter().map(|name| format!("{name:<width$}")).collect()
 }
@@ -482,21 +513,25 @@ fn terminal_path(dir: &Path, key: &str) -> PathBuf {
     dir.join("repos").join(key).join(TERMINAL_FILE)
 }
 
-fn create_file(path: &Path) -> Result<File> {
-    let io_error = |source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    let dir = path.parent().expect("log paths always have a parent");
-    fs::create_dir_all(dir).map_err(io_error)?;
-    File::create(path).map_err(io_error)
-}
+impl LogFile {
+    fn create(path: PathBuf) -> Result<Self> {
+        create_parent(&path)?;
+        let file = File::options().append(true).create_new(true).open(&path);
+        match file {
+            Ok(file) => Ok(Self { file, path }),
+            Err(source) => Err(Error::Io { path, source }),
+        }
+    }
 
-fn write_all(file: &mut File, path: &Path, text: &str) -> Result<()> {
-    file.write_all(text.as_bytes()).map_err(|source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    })
+    /// One `write_all` per line and no buffer, so a reader of the file never waits for a flush.
+    fn write(&mut self, text: &str) -> Result<()> {
+        self.file
+            .write_all(text.as_bytes())
+            .map_err(|source| Error::Io {
+                path: self.path.clone(),
+                source,
+            })
+    }
 }
 
 /// RFC 3339 with the local offset, in seconds: `2026-11-29T14:57:42+01:00`.

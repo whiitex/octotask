@@ -105,6 +105,19 @@ fn last_commit_reads_hash_subject_and_dates() {
 }
 
 #[test]
+fn full_hash_is_the_whole_hash_of_a_rev() {
+    let repo = TempDir::new().unwrap();
+    init_repo(repo.path());
+    commit_empty(repo.path());
+    let git = Git::new(repo.path());
+
+    let hash = git.full_hash("HEAD").unwrap();
+
+    assert_eq!(hash, git.run(&["rev-parse", "HEAD"]).unwrap().trim_end());
+    assert!(git.full_hash("no-such-rev").is_err());
+}
+
+#[test]
 fn fast_forward_moves_a_branch_only_along_its_own_history() {
     let repo = TempDir::new().unwrap();
     init_repo(repo.path());

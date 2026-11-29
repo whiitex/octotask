@@ -23,6 +23,11 @@ fn remove_project_is_refused_while_it_has_workspaces() {
     let fx = Fixture::new();
     fx.register(&fx.remote("frontend"));
     create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    let run = fx
+        .home()
+        .workspace_logs_dir(PROJECT, "feat-login")
+        .join("run-1");
+    fs::create_dir_all(&run).unwrap();
 
     let err = remove_project(&fx.registry(), PROJECT, false).unwrap_err();
 
@@ -32,6 +37,7 @@ fn remove_project_is_refused_while_it_has_workspaces() {
         "{err:?}"
     );
     assert!(fx.cache_dir("frontend").is_dir());
+    assert!(run.is_dir());
     assert_eq!(fx.registry().list_projects().unwrap(), [PROJECT]);
 }
 

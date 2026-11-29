@@ -70,8 +70,7 @@ pub(crate) fn lock_exclusive(path: &Path) -> Result<File> {
         path: path.to_path_buf(),
         source,
     };
-    let dir = path.parent().expect("config paths always have a parent");
-    fs::create_dir_all(dir).map_err(io)?;
+    create_parent(path)?;
     let file = File::options()
         .create(true)
         .truncate(false)
@@ -80,6 +79,14 @@ pub(crate) fn lock_exclusive(path: &Path) -> Result<File> {
         .map_err(io)?;
     file.lock().map_err(io)?;
     Ok(file)
+}
+
+/// Creates the folder of `path`; an error names `path`.
+pub(crate) fn create_parent(path: &Path) -> Result<()> {
+    fs::create_dir_all(parent(path)).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 fn parse<T: DeserializeOwned>(raw: &str, path: &Path) -> Result<T> {
@@ -96,7 +103,7 @@ fn write_temp(path: &Path, contents: &str) -> Result<PathBuf> {
         path: path.to_path_buf(),
         source,
     };
-    let dir = path.parent().expect("config paths always have a parent");
+    let dir = parent(path);
     let file_name = path
         .file_name()
         .expect("config paths always have a file name");
@@ -109,10 +116,6 @@ fn write_temp(path: &Path, contents: &str) -> Result<PathBuf> {
     Ok(tmp)
 }
 
-fn create_parent(path: &Path) -> Result<()> {
-    let dir = path.parent().expect("config paths always have a parent");
-    fs::create_dir_all(dir).map_err(|source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    })
+fn parent(path: &Path) -> &Path {
+    path.parent().expect("octok paths always have a parent")
 }

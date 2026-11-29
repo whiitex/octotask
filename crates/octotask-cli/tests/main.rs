@@ -1632,7 +1632,14 @@ fn project_rm_force_deletes_the_workspaces_and_leaves_nothing_on_the_other_machi
     env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
         .assert()
         .success();
+    env.octok(&["repo", "set", "frontend", "--run", "true"])
+        .assert()
+        .success();
     env.octok(&["branch", "feat/login"]).assert().success();
+    env.octok(&["up", "frontend", "--branch", "feat/login"])
+        .assert()
+        .success();
+    assert!(env.dir.path().join("logs/deeptree/feat-login").is_dir());
 
     env.octok(&["project", "rm", "--force", "deeptree"])
         .assert()
@@ -1642,6 +1649,7 @@ fn project_rm_force_deletes_the_workspaces_and_leaves_nothing_on_the_other_machi
     assert!(env.project_dir_entries().is_empty());
     assert!(!env.dir.path().join("cache/deeptree").exists());
     assert!(!env.workspace_dir("feat-login").exists());
+    assert!(!env.dir.path().join("logs/deeptree").exists());
     assert!(!env.machine_root().exists());
 }
 
@@ -2681,6 +2689,40 @@ fn up_says_where_its_logs_are() {
 }
 
 #[test]
+fn up_warns_once_when_its_run_folder_cannot_be_written() {
+    let env = Env::with_repos(&["frontend"]);
+    let workspace_logs = env.dir.path().join("logs/deeptree/feat-login");
+    let run = format!("rm -r '{}'; echo hello", workspace_logs.display());
+    env.octok(&["repo", "set", "frontend", "--run", &run])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    let out = env
+        .octok(&["up", "--branch", "feat/login"])
+        .output()
+        .unwrap();
+
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.ends_with("frontend | hello\n"), "{stdout}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let (first, _) = stderr.split_once('\n').unwrap();
+    let logs = first.strip_prefix("logs: ").unwrap();
+    let warnings: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning: "))
+        .collect();
+    assert_eq!(
+        warnings,
+        [format!(
+            "warning: {logs}/run.json: No such file or directory (os error 2)"
+        )],
+        "{stderr}"
+    );
+}
+
+#[test]
 fn up_without_a_run_command_says_how_to_set_one() {
     let env = Env::with_repos(&["frontend"]);
     env.octok(&["branch", "feat/login"]).assert().success();
@@ -2754,6 +2796,8 @@ fn up_runs_the_commands_of_a_repo_on_the_other_machine_in_its_checkout() {
     );
     let again = env.stdout(&["up", "--branch", "feat/login"]);
     assert!(!again.contains("set up"), "the setup runs once: {again}");
+    let logs = env.json(&["--json", "logs", "--branch", "feat/login"]);
+    assert_eq!(logs["repos"][0]["location"], env.machine_location("vm"));
     let ssh_log = fs::read_to_string(env.machine_file("ssh.log")).unwrap();
     assert!(ssh_log.contains("ServerAliveInterval=5"), "{ssh_log}");
 }
@@ -2880,6 +2924,29 @@ fn logs_takes_a_run_and_refuses_one_that_does_not_exist() {
         .code(3)
         .stdout("")
         .stderr("error: workspace `feat-login` has no run `nope`\n");
+    let latest = last_run_dir(&env);
+    let latest = latest.file_name().unwrap().to_str().unwrap();
+    let args = [
+        "--json",
+        "logs",
+        "backend",
+        "--branch",
+        "feat/login",
+        "--run",
+        latest,
+    ];
+    let (code, document) = env.document(&args);
+    assert_eq!(code, Some(3));
+    assert_eq!(
+        document["error"],
+        serde_json::json!({
+            "code": "run_not_found",
+            "message": format!("run `{latest}` of workspace `feat-login` did not start repo `backend`"),
+            "workspace": "feat-login",
+            "run": latest,
+            "repo": "backend",
+        })
+    );
 }
 
 #[test]
@@ -2930,6 +2997,10 @@ fn logs_json_describes_the_run_without_its_output() {
         assert_eq!(repo["terminal"], terminal(key).display().to_string());
     }
     assert_eq!(repos[0]["alias"], "web");
+    assert_eq!(repos[0]["location"], "local");
+    let checkout = env.workspace_dir("feat-login").join("frontend");
+    assert_eq!(repos[0]["head"], git(&checkout, &["rev-parse", "HEAD"]));
+    assert_eq!(repos[0].get("commit"), None);
     assert_eq!(repos[1]["outcome"], "failed");
     assert_eq!(repos[1]["code"], 3);
     assert_eq!(web["repos"].as_array().unwrap().len(), 1);
@@ -2952,6 +3023,17 @@ fn logs_without_a_run_says_how_to_start_one() {
     assert_eq!(document["error"]["code"], "no_runs");
     assert_eq!(document["error"]["workspace"], "feat-login");
     assert_eq!(document["error"]["repo"], "frontend");
+}
+
+#[test]
+fn logs_of_a_workspace_that_does_not_exist_says_so() {
+    let env = Env::with_repos(&["frontend"]);
+
+    let (code, document) = env.document(&["--json", "logs", "--branch", "feat/nope"]);
+
+    assert_eq!(code, Some(3));
+    assert_eq!(document["error"]["code"], "workspace_not_found");
+    assert_eq!(document["error"]["workspace"], "feat-nope");
 }
 
 #[test]
@@ -4303,7 +4385,7 @@ fn up_json_prints_one_event_per_line() {
         .collect();
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(out.stderr, b"");
-    let logs = events[0]["logs"].take();
+    let logs = events[0].as_object_mut().unwrap().remove("logs").unwrap();
     let logs = Path::new(logs.as_str().unwrap());
     let workspace_logs = env.dir.path().join("logs/deeptree/feat-login");
     assert_eq!(logs.parent(), Some(workspace_logs.as_path()));
@@ -4316,7 +4398,6 @@ fn up_json_prints_one_event_per_line() {
                 "project": "deeptree",
                 "workspace": "feat-login",
                 "repos": ["frontend"],
-                "logs": null,
             }),
             serde_json::json!({
                 "schema": 1,
