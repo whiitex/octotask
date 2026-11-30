@@ -2515,6 +2515,30 @@ fn repo_set_adds_and_removes_log_paths() {
 }
 
 #[test]
+fn repo_set_reads_a_log_path_with_a_trailing_slash_as_the_same_path() {
+    let env = Env::with_repos(&["agent"]);
+
+    env.octok(&["repo", "set", "agent", "--log", "logs/"])
+        .assert()
+        .success();
+    env.octok(&["repo", "set", "agent", "--log", "logs"])
+        .assert()
+        .success();
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(yaml.contains("logs:\n    - logs\n"), "{yaml}");
+    assert_eq!(yaml.matches("- logs").count(), 1, "{yaml}");
+
+    env.octok(&["repo", "set", "agent", "--log", "logs/", "--no-log", "logs"])
+        .assert()
+        .code(2)
+        .stderr("error: invalid log path `logs` of repo `agent`: is both added and removed\n");
+    env.octok(&["repo", "set", "agent", "--no-log", "logs/"])
+        .assert()
+        .success();
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+}
+
+#[test]
 fn repo_set_refuses_an_unusable_log_path() {
     let env = Env::with_repos(&["agent"]);
 

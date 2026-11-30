@@ -840,12 +840,12 @@ fn log_refusal(result: octotask_core::Result<()>) -> (String, &'static str) {
 fn a_log_path_is_added_once_and_removed() {
     let mut project = project_with_backend();
 
-    project.add_repo_log("backend", "./logs/").unwrap();
+    project.add_repo_log("backend", "./logs").unwrap();
     project.add_repo_log("backend", "server.log").unwrap();
-    project.add_repo_log("backend", "./logs/").unwrap();
-    assert_eq!(project.repos["backend"].logs, ["./logs/", "server.log"]);
+    project.add_repo_log("backend", "./logs").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["./logs", "server.log"]);
 
-    project.remove_repo_log("backend", "./logs/").unwrap();
+    project.remove_repo_log("backend", "./logs").unwrap();
     project.remove_repo_log("backend", "missing.log").unwrap();
     assert_eq!(project.repos["backend"].logs, ["server.log"]);
 
@@ -857,6 +857,23 @@ fn a_log_path_is_added_once_and_removed() {
     {
         assert!(matches!(err, Error::RepoNotFound(_)), "{err:?}");
     }
+}
+
+#[test]
+fn a_log_path_with_a_trailing_slash_is_the_same_path() {
+    let mut project = project_with_backend();
+
+    project.add_repo_log("backend", "logs/").unwrap();
+    project.add_repo_log("backend", "logs").unwrap();
+    project.add_repo_log("backend", "logs//").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["logs"]);
+
+    project.remove_repo_log("backend", "logs/").unwrap();
+    assert!(project.repos["backend"].logs.is_empty());
+    assert_eq!(
+        log_refusal(project.add_repo_log("backend", "//")),
+        ("//".to_string(), "must be relative to the checkout")
+    );
 }
 
 #[test]

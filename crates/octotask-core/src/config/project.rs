@@ -288,6 +288,7 @@ impl Project {
     pub fn add_repo_log(&mut self, key: &str, path: &str) -> Result<()> {
         let repo = self.repo_mut(key)?;
         checked_log_path(key, path)?;
+        let path = without_trailing_slash(path);
         if !repo.logs.iter().any(|log| log == path) {
             repo.logs.push(path.to_string());
         }
@@ -296,6 +297,7 @@ impl Project {
 
     /// Removes a log path from the repo. One that is not there is not an error.
     pub fn remove_repo_log(&mut self, key: &str, path: &str) -> Result<()> {
+        let path = without_trailing_slash(path);
         self.repo_mut(key)?.logs.retain(|log| log != path);
         Ok(())
     }
@@ -654,6 +656,14 @@ fn checked_env(repo: &str, name: &str, value: &str) -> Result<()> {
         name: name.to_string(),
         reason,
     })
+}
+
+/// `logs/` is the folder `logs`. A path of slashes only is left as it is, to be refused.
+pub(crate) fn without_trailing_slash(path: &str) -> &str {
+    match path.trim_end_matches('/') {
+        "" => path,
+        trimmed => trimmed,
+    }
 }
 
 /// A log path stays inside the checkout, and on one line.
