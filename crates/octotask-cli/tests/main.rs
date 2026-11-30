@@ -2353,6 +2353,26 @@ fn signal_group(octok: &Child, signal: &str) {
 }
 
 #[test]
+fn ctrl_c_during_a_copy_of_the_log_files_does_not_cut_it() {
+    let slow = SlowCopies::new("mkdir -p logs && echo call > logs/a.log && sleep 300");
+    let mut octok = slow.start(&["up", "--branch", "feat/login"]);
+
+    slow.wait_for_copy(1);
+    signal_group(&octok, "-INT");
+    slow.wait_for_stopping();
+    slow.let_copy_end(1);
+    slow.wait_for_copy(2);
+    signal_group(&octok, "-INT");
+    slow.let_copy_end(2);
+    slow.finish(&mut octok);
+
+    let stderr = slow.read("stderr");
+    assert!(!stderr.contains("warning"), "{stderr}");
+    let copied = last_run_dir(&slow.env).join("repos/frontend/files/logs/a.log");
+    assert_eq!(fs::read_to_string(copied).unwrap(), "call\n");
+}
+
+#[test]
 fn a_stop_during_the_last_copy_keeps_how_the_repo_ended() {
     let slow = SlowCopies::new("mkdir -p logs && echo call > logs/a.log; exit 3");
     let mut octok = slow.start(&["up", "--branch", "feat/login", "--json"]);

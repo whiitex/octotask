@@ -34,7 +34,7 @@ pub fn copy_files(location: &Location, from: &Path, files: &str, to: &Path) -> R
     };
     let mut args = OPTIONS.to_vec();
     args.extend(specific.iter().map(String::as_str));
-    match run_checked_with_input(PROGRAM, Place::here(), &args, files) {
+    match run_checked_with_input(PROGRAM, Place::here().unattended(), &args, files) {
         Err(Error::CommandFailed { status, .. }) if status.code() == Some(VANISHED) => Ok(()),
         result => result.map(drop),
     }

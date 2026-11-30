@@ -172,7 +172,7 @@ pub(crate) fn run_script(
     run_checked("sh", place, &script_args(script, args)).map_err(|error| named(error, name))
 }
 
-/// Like `run_script`, for a thread nobody watches (ssh never asks), keeping what a failed script printed.
+/// Like `run_script`, for a thread nobody watches (unattended), keeping what a failed script printed.
 pub(crate) fn run_script_unattended(
     location: &Location,
     name: &'static str,

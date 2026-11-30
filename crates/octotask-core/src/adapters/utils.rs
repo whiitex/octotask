@@ -35,7 +35,7 @@ pub(super) struct Place<'a> {
     host: Option<&'a str>,
     /// `None` is where the command happens to start: on another machine, the user's home.
     dir: Option<&'a Path>,
-    /// On another machine, ssh never asks, even at a terminal.
+    /// The command runs for a thread nobody watches: ssh never asks, and Ctrl-C does not reach it.
     unattended: bool,
 }
 
@@ -79,7 +79,7 @@ impl<'a> Place<'a> {
         }
     }
 
-    /// For a thread nobody watches: a question there would wait for ever.
+    /// For a thread nobody watches: a question there would wait for ever, and a Ctrl-C meant for octok would cut it.
     pub(super) fn unattended(self) -> Self {
         Self {
             unattended: true,
@@ -261,10 +261,15 @@ fn failed(program: &str, place: Place, args: &[&str], status: ExitStatus, stderr
 }
 
 fn command(program: &str, place: Place, args: &[&str]) -> Command {
-    match place.host {
+    let mut command = match place.host {
         Some(host) => ssh::command(host, place.unattended, program, place.dir, args),
         None => local_command(program, place.dir, args),
+    };
+    if place.unattended {
+        // Out of the group of octok, which a Ctrl-C at the terminal signals as a whole.
+        command.process_group(0);
     }
+    command
 }
 
 fn local_command(program: &str, dir: Option<&Path>, args: &[&str]) -> Command {
