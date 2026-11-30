@@ -35,7 +35,7 @@ pub(super) struct Place<'a> {
     host: Option<&'a str>,
     /// `None` is where the command happens to start: on another machine, the user's home.
     dir: Option<&'a Path>,
-    /// On another machine, ssh never asks, even at a terminal, and gives up on a dead connection.
+    /// On another machine, ssh never asks, even at a terminal.
     unattended: bool,
 }
 
@@ -79,7 +79,7 @@ impl<'a> Place<'a> {
         }
     }
 
-    /// For a thread nobody watches: a question or a dead connection there would wait for ever.
+    /// For a thread nobody watches: a question there would wait for ever.
     pub(super) fn unattended(self) -> Self {
         Self {
             unattended: true,
@@ -132,7 +132,7 @@ pub(super) fn run_checked_with_input(
     input: &str,
 ) -> Result<String> {
     let failed_to_start = |source| spawn_error(program, place, source);
-    let mut child = command(program, place, args, &[])
+    let mut child = command(program, place, args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -173,7 +173,7 @@ pub(super) fn run_query(program: &'static str, place: Place, args: &[&str]) -> R
 /// Runs `program <args>` with stderr left attached to octok's, so the user sees the
 /// tool's own progress. A failure carries no stderr: the tool has already printed it.
 pub(super) fn run_visible(program: &'static str, place: Place, args: &[&str]) -> Result<()> {
-    let status = command(program, place, args, &[])
+    let status = command(program, place, args)
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .status()
@@ -183,7 +183,7 @@ pub(super) fn run_visible(program: &'static str, place: Place, args: &[&str]) ->
 
 /// Runs `program <args>` attached to octok's terminal, for a tool that asks the user something.
 pub(super) fn run_attached(program: &'static str, place: Place, args: &[&str]) -> Result<()> {
-    let status = command(program, place, args, &[])
+    let status = command(program, place, args)
         .stdin(Stdio::inherit())
         .status()
         .map_err(|source| spawn_error(program, place, source))?;
@@ -201,7 +201,7 @@ pub(super) fn spawn_piped(
     let failed_to_start = |source| spawn_error(program, place, source);
     let (reader, writer) = io::pipe().map_err(failed_to_start)?;
     let stderr = writer.try_clone().map_err(failed_to_start)?;
-    let child = command(program, place, args, &ssh::KEEP_ALIVE)
+    let child = command(program, place, args)
         .stdin(Stdio::piped())
         .stdout(writer)
         .stderr(stderr)
@@ -212,7 +212,7 @@ pub(super) fn spawn_piped(
 }
 
 fn run_captured(program: &'static str, place: Place, args: &[&str]) -> Result<Output> {
-    command(program, place, args, &[])
+    command(program, place, args)
         .output()
         .map_err(|source| spawn_error(program, place, source))
 }
@@ -260,17 +260,9 @@ fn failed(program: &str, place: Place, args: &[&str], status: ExitStatus, stderr
     }
 }
 
-/// `ssh_options` are for ssh, when the place is another machine.
-fn command(program: &str, place: Place, args: &[&str], ssh_options: &[&str]) -> Command {
+fn command(program: &str, place: Place, args: &[&str]) -> Command {
     match place.host {
-        Some(host) => ssh::command(
-            host,
-            ssh_options,
-            place.unattended,
-            program,
-            place.dir,
-            args,
-        ),
+        Some(host) => ssh::command(host, place.unattended, program, place.dir, args),
         None => local_command(program, place.dir, args),
     }
 }

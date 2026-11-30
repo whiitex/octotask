@@ -30,8 +30,8 @@ const KEYCHAIN: [&str; 4] = ["-o", "IgnoreUnknown=UseKeychain", "-o", "UseKeycha
 
 /// Makes ssh give up on a machine that has not answered for 15 seconds. Without it, a
 /// command that stays up would wait for ever on a connection that died without closing.
-pub(super) const KEEP_ALIVE: [&str; 4] =
-    ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"];
+/// Only the ssh that opens a shared connection keeps it alive, so every ssh of octok has it.
+const KEEP_ALIVE: [&str; 4] = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"];
 
 /// Makes ssh fail instead of asking for a passphrase or the approval of a host key.
 const BATCH_MODE: [&str; 2] = ["-o", "BatchMode=yes"];
@@ -157,17 +157,14 @@ pub fn resolve_location(input: &str) -> Result<Location> {
 /// program run in a directory, takes `-C`.
 pub(super) fn command(
     host: &str,
-    options: &[&str],
     unattended: bool,
     program: &str,
     dir: Option<&Path>,
     args: &[&str],
 ) -> Command {
     let mut command = Command::new(PROGRAM);
-    command.args(own_options()).args(options);
-    if unattended {
-        command.args(unattended_options());
-    } else if NEVER_ASK.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
+    command.args(own_options());
+    if unattended || NEVER_ASK.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
         // Nobody is there to type a passphrase or accept a host key: fail instead of waiting.
         command.args(BATCH_MODE);
     }
@@ -183,7 +180,7 @@ pub(super) fn command(
 pub(super) fn rsync_shell() -> String {
     let mut words = vec![PROGRAM];
     words.extend(own_options());
-    words.extend(unattended_options());
+    words.extend(BATCH_MODE);
     words.join(" ")
 }
 
@@ -192,14 +189,9 @@ pub(super) fn is_plain(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c)
 }
 
-/// For a command nobody watches: ssh never asks, and gives up on a machine that stops answering.
-fn unattended_options() -> Vec<&'static str> {
-    [KEEP_ALIVE.as_slice(), &BATCH_MODE].concat()
-}
-
 /// The options octok gives ssh for every command. None has a space.
 fn own_options() -> Vec<&'static str> {
-    let mut options = SHARED_CONNECTION.to_vec();
+    let mut options = [SHARED_CONNECTION.as_slice(), &KEEP_ALIVE].concat();
     if cfg!(target_os = "macos") {
         options.extend(KEYCHAIN);
     }
