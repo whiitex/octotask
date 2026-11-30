@@ -40,7 +40,7 @@ How to create, list, select, change and delete the projects of `octok`, the grou
 - **`set --location`** is refused while the project has workspaces.
   The clones of repositories without their own location are deleted, with their saved [dev changes](dev.md), and made again on the new machine.
   It prints one line per repository, as [`octok fetch`](sync.md) does: `fetched` for a clone too, which the JSON output tells apart.
-- **`rm`** deletes, on every machine of the project, its file, clones, workspaces and saved dev changes, without asking.
+- **`rm`** deletes, on every machine of the project, its file, clones, workspaces and saved dev changes, and its [logs](logs.md) on this machine, without asking.
   It removes the `octok` folder of another machine when this was its last project, and never touches other projects or the remotes.
   Afterwards, if it was the default, there is no default project.
 - **`rm` with workspaces** is refused, since they may hold work found nowhere else; `--force` deletes them with their uncommitted changes and unpushed commits.

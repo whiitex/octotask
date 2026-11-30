@@ -16,6 +16,7 @@ Nothing is written outside it, except the control sockets of [ssh connections](.
 | `cache/<project>/<repo>.lock` | The lock that every operation on that cache takes. |
 | `workspaces/<project>/<workspace>/<repo>` | The checkouts of a workspace: one git worktree of the cache for each repository. |
 | `dev/<project>/<repo>/` | The dev changes saved for a repository: `dev/changed`, `dev/new`, `base` and `filter.sh`. |
+| `logs/<project>/<workspace>/<run>/` | A run of `octok up`, and `latest` the last one: see [Logs](../commands/logs.md). |
 
 - **`<repo>`** is always the key of the repository, never its alias.
 - **A folder is created when first needed:** a new data folder is empty, and the first `octok project init` writes `registry.lock`, the project file and `config.yaml`.
@@ -23,7 +24,7 @@ Nothing is written outside it, except the control sockets of [ssh connections](.
   Their `.git` is a file that points back to the cache.
 - **On another machine:** a repository whose [location](../concepts.md#location) is another machine keeps its cache, its checkouts and its dev changes in the data folder there, and nothing else.
   The location names that folder: `api-dev-1:/home/ubuntu/.octotask` is `/home/ubuntu/.octotask` on the host `api-dev-1`.
-  The project file, `config.yaml` and every lock stay on this machine, so `cache/shop/shop-frontend.lock` is local even when its cache is not.
+  The project file, `config.yaml`, every lock and the logs stay on this machine, so `cache/shop/shop-frontend.lock` is local even when its cache is not.
 
 ## Example: the data folder
 

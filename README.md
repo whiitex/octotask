@@ -41,7 +41,7 @@ workspaces:
 - **A teammate's branch in one command.** `octok checkout feat/login` builds the workspace of a branch that already exists.
 - **Pull requests side by side.** `octok pr review` puts each repository on the pull request or branch you choose.
 - **Isolated workspaces.** Each workspace is a set of `git worktree`s, so features stay open side by side with no stashing.
-- **One command to start everything.** `octok up` starts every repository that has a run command and stops them all at `Ctrl-C`.
+- **One command to start everything.** `octok up` starts every repository that has a run command, stops them all at `Ctrl-C`, and saves what each one printed for `octok logs`.
 - **Plain git underneath.** Your own `git`, credentials, SSH config and hooks apply.
 - **Repos on other machines.** A repository can live on a VM reached over `ssh`: `octok` runs the same commands there.
 - **Dev changes that follow you.** Local-only edits and files such as `.env` are saved once, put into every new workspace and kept out of every commit.
@@ -108,11 +108,13 @@ $ octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
 $ octok repo set backend --run 'uv run main.py' --env PORT=9005
 $ octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ repos.backend.env.PORT }}'
 $ octok up
+$ octok logs
 ```
 
 Every repository with a run command starts in its checkout, after its setup command the first time, the output is shown together with the name in front, and `Ctrl-C` stops them all.
 A value shared between repositories, such as the port of the backend, is written once and read by the others, and a workspace can override it to run beside another one.
-See [Running](https://whiitex.github.io/octotask/commands/up.html).
+Each run is saved in `~/.octotask/logs`, on this machine: `octok logs` shows how each repository ended, and `octok logs <repo>` prints what it printed.
+See [Running](https://whiitex.github.io/octotask/commands/up.html) and [Logs](https://whiitex.github.io/octotask/commands/logs.html).
 
 ### Opening the editors
 

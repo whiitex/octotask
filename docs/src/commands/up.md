@@ -10,6 +10,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 3. Give one workspace its own command or value with `--branch <branch>`, for example a different port.
 4. Start the workspace with `octok up`, from any folder inside it, or with `octok up --branch <branch>` from anywhere.
 5. Stop everything with `Ctrl-C`, on every machine.
+6. See how each repository ended, and what it printed, with [`octok logs`](logs.md).
 
 ## Options
 
@@ -36,6 +37,8 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 - **Output:** each line has the repository in front, on stdout.
   `octok`'s own lines, such as `stopping...` and how each repository ended, go to stderr.
   `--json` prints one event per line: see [JSON output](../agents/json-output.md#octok-up).
+- **Logs:** every run is saved on this machine, and `octok up` first prints `logs: <run folder>` on stderr.
+  [`octok logs`](logs.md) reads the run folder.
 - **Ending:** a command that ends does not stop the others, and `octok up` returns when all have ended.
   `Ctrl-C`, `SIGTERM` or `SIGHUP` send `SIGTERM` to every command and what it started, then `SIGKILL` after 10 seconds.
   No process is left behind, also on [another machine](locations.md), where a command stops by itself 30 seconds after losing `octok`.
@@ -106,6 +109,7 @@ error: invalid env `API` of repo `shop-frontend`: uses an unknown variable
 
 ```text
 $ octok up --branch feat/cart
+logs: /Users/you/.octotask/logs/shop/feat-cart/20261129-153012
 frontend | $ npm ci
 backend  | $ uv run main.py
 backend  | Uvicorn running on http://0.0.0.0:9006
@@ -152,6 +156,7 @@ error: not inside a workspace: pass its branch, as in `octok up --branch <branch
 ## Related pages
 
 - [Repositories](repo.md), for `octok repo set`.
+- [Logs](logs.md), for what a run printed.
 - [Workspaces](workspaces.md), for the workspace a command runs in.
 - [A Docker Compose per workspace](../guides/compose-per-workspace.md), for ports of services.
 - [Troubleshooting](../troubleshooting.md).

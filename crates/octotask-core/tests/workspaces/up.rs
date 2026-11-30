@@ -9,13 +9,13 @@ use octotask_core::{Error, NewRepo, UpEvent, create_workspace, register_repo, st
 
 use super::{Fixture, PROJECT, keep_project_base, refuse_missing_base};
 
-const WORKSPACE: &str = "feat-login";
+pub(super) const WORKSPACE: &str = "feat-login";
 
 /// Prints `ready` once it has started a `sleep` and written its pid to `sleep.pid`.
-const SLEEP_IN_BACKGROUND: &str = "sleep 300 & echo $! > sleep.pid; echo ready; wait";
+pub(super) const SLEEP_IN_BACKGROUND: &str = "sleep 300 & echo $! > sleep.pid; echo ready; wait";
 
 /// The workspace `feat-login` over these repos, each with its run command if it has one.
-fn workspace_with_commands(repos: &[(&str, Option<&str>)]) -> Fixture {
+pub(super) fn workspace_with_commands(repos: &[(&str, Option<&str>)]) -> Fixture {
     let fx = Fixture::new();
     for (name, _) in repos {
         fx.register(&fx.remote(name));
@@ -31,27 +31,29 @@ fn workspace_with_commands(repos: &[(&str, Option<&str>)]) -> Fixture {
     fx
 }
 
-fn set_setup(fx: &Fixture, repo: &str, setup: &str) {
+pub(super) fn set_setup(fx: &Fixture, repo: &str, setup: &str) {
     fx.registry()
         .update_project(PROJECT, |project| project.set_repo_setup(repo, Some(setup)))
         .unwrap();
 }
 
-fn checkout(fx: &Fixture, repo: &str) -> PathBuf {
+pub(super) fn checkout(fx: &Fixture, repo: &str) -> PathBuf {
     fx.workspace_dir(WORKSPACE).join(repo)
 }
 
 #[derive(Default)]
-struct Seen {
-    lines: Vec<(String, String)>,
-    exits: Vec<(String, ExitStatus)>,
+pub(super) struct Seen {
+    pub(super) lines: Vec<(String, String)>,
+    pub(super) exits: Vec<(String, ExitStatus)>,
+    pub(super) warnings: Vec<String>,
 }
 
 impl Seen {
-    fn record(&mut self, event: UpEvent) {
+    pub(super) fn record(&mut self, event: UpEvent) {
         match event {
             UpEvent::Output { repo, line } => self.lines.push((repo.to_string(), line.to_string())),
-            UpEvent::Exited { repo, status } => self.exits.push((repo.to_string(), status)),
+            UpEvent::Exited { repo, status, .. } => self.exits.push((repo.to_string(), status)),
+            UpEvent::Warning { message } => self.warnings.push(message.to_string()),
         }
     }
 
@@ -71,7 +73,7 @@ impl Seen {
         lines
     }
 
-    fn exit_of(&self, repo: &str) -> ExitStatus {
+    pub(super) fn exit_of(&self, repo: &str) -> ExitStatus {
         let exits: Vec<_> = self.exits.iter().filter(|(key, _)| key == repo).collect();
         assert_eq!(exits.len(), 1, "exits of {repo}: {:?}", self.exits);
         exits[0].1
@@ -80,7 +82,7 @@ impl Seen {
 
 /// Starts the workspace and waits for every command to end, stopping them all at the first
 /// `ready` line when `stop_when_ready`.
-fn run_to_the_end(fx: &Fixture, stop_when_ready: bool) -> (bool, Seen) {
+pub(super) fn run_to_the_end(fx: &Fixture, stop_when_ready: bool) -> (bool, Seen) {
     let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
     let stopper = running.stopper();
     let mut seen = Seen::default();
@@ -116,6 +118,18 @@ fn assert_stopped(pid_file: &Path) {
         assert!(Instant::now() < deadline, "process {pid} is still running");
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn a_warning_is_an_event_with_its_message() {
+    let warning = UpEvent::Warning {
+        message: "/logs/run.json: Permission denied",
+    };
+
+    assert_eq!(
+        serde_json::to_value(warning).unwrap(),
+        serde_json::json!({"event": "warning", "message": "/logs/run.json: Permission denied"})
+    );
 }
 
 #[test]
@@ -372,7 +386,7 @@ fn up_starts_nothing_when_a_repo_to_run_has_no_worktree() {
     assert!(!checkout(&fx, "frontend").join("started").exists());
 }
 
-fn set_env(fx: &Fixture, repo: &str, values: &[(&str, &str)]) {
+pub(super) fn set_env(fx: &Fixture, repo: &str, values: &[(&str, &str)]) {
     fx.registry()
         .update_project(PROJECT, |project| {
             values

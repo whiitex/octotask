@@ -1000,6 +1000,36 @@ fn remove_workspace_refuses_to_lose_uncommitted_or_unpushed_work() {
 }
 
 #[test]
+fn removing_a_workspace_deletes_its_logs() {
+    let fx = fixture_with_repos(&["frontend"]);
+    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
+    fs::create_dir_all(logs.join("run-1")).unwrap();
+    let other = fx.home().workspace_logs_dir(PROJECT, "feat-other");
+    fs::create_dir_all(&other).unwrap();
+
+    remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+
+    assert!(!logs.exists());
+    assert!(other.is_dir());
+}
+
+#[test]
+fn a_refused_removal_keeps_the_logs() {
+    let fx = fixture_with_repos(&["frontend"]);
+    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
+        .unwrap()
+        .path;
+    fs::write(path.join("frontend").join("draft.txt"), "wip").unwrap();
+    let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
+    fs::create_dir_all(&logs).unwrap();
+
+    remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap_err();
+
+    assert!(logs.is_dir());
+}
+
+#[test]
 fn remove_workspace_accepts_pushed_commits() {
     let fx = fixture_with_repos(&["frontend"]);
     let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)

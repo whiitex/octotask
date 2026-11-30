@@ -233,6 +233,12 @@ impl Git {
         Ok((!branch.is_empty()).then(|| branch.to_string()))
     }
 
+    /// The full hash of the commit `rev` points to.
+    pub fn full_hash(&self, rev: &str) -> Result<String> {
+        let hash = self.run(&["rev-parse", "--verify", rev])?;
+        Ok(hash.trim_end().to_string())
+    }
+
     /// The commit `rev` points to. Pass a full ref name or `HEAD`.
     pub fn last_commit(&self, rev: &str) -> Result<Commit> {
         let raw = self.run(&["log", "-1", "--format=%h%x00%s%x00%cI%x00%cr", rev, "--"])?;

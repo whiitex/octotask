@@ -14,7 +14,7 @@ Each error below gives its `code` and exit, so a script can decide on them and n
 | 0 | Done. |
 | 1 | Another error: git or `gh` failed, a file cannot be read. |
 | 2 | The command line is not one `octok` takes: an unknown option, an invalid name, no project. |
-| 3 | Something named is not there: a project, repository, branch, workspace, run command or documentation page. |
+| 3 | Something named is not there: a project, repository, branch, workspace, run command, saved run or documentation page. |
 | 4 | Refused, because it would lose work that exists nowhere else. |
 | 5 | Refused, because it conflicts with what exists: already there, in use, or no longer applies. |
 | 6 | The command went through the repositories one by one, and at least one failed. |
@@ -165,8 +165,12 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 | ``env values refer to each other in a loop: shop-backend.A -> shop-backend.B -> ...`` | `env_cycle`, 2 | Change one value of the chain so that it no longer reads the next. |
 | ``invalid env `<name>` of repo `<repo>`: <reason>`` | `invalid_env`, 2 | Follow the [rules](commands/up.md#rules) of names, values and templates. |
 | ``repo `shop-agent` has no worktree in workspace ...`` | `no_worktree`, 3 | See the next section. |
+| ``workspace `feat-login` has no run ...`` | `no_runs`, 3 | Start it with `octok up`, or with `octok up <repo>` for a repository that no [kept run](commands/logs.md) started. |
+| ``workspace `feat-login` has no run `<id>` `` | `run_not_found`, 3 | Use the id of a [kept run](commands/logs.md), or leave out `--run`. |
+| ``run `<id>` of workspace `feat-login` did not start repo `shop-backend` `` | `run_not_found`, 3 | Leave out `--run` to read the last run that started it. |
 
-`<repo> | ended (exit status: N)` says how each repository ended, and a repository whose setup failed is not started: read the output above its `$ <setup command>` line.
+`<repo> | ended (exit status: N)` says how each repository ended, and a repository whose setup failed is not started: read the output above its `$ <setup command>` line, which `octok logs <repo>` prints again.
+``warning: <path>: <reason>`` during `octok up` says that a write to the run folder failed: the commands go on, and [Logs](commands/logs.md) says what is saved.
 See [Running](commands/up.md) for the exit codes.
 
 ```console
@@ -174,6 +178,10 @@ $ octok up --branch feat/login
 error: no repo of workspace `feat-login` has a `run` command: set one with `octok repo set <repo> --run <command>`
 $ octok up backend --branch feat/login
 error: repo `shop-backend` has no `run` command: set one with `octok repo set shop-backend --run <command>`
+$ octok logs --branch feat/login
+error: workspace `feat-login` has no run: start one with `octok up`
+$ octok logs --run nope --branch feat/login
+error: workspace `feat-login` has no run `nope`
 ```
 
 ## A repository added later

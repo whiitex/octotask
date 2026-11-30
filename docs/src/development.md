@@ -85,7 +85,7 @@ created project `shop` (base: staging) at /Users/you/.octotask/projects/shop.yam
   `[..]` matches any text within one line, and blank lines after an output and trailing spaces are ignored.
 - **State:** each page runs in a fresh sandbox, all its blocks in one `sh`, so `cd`, variables and files carry over; the first block creates what the page needs.
 - **Sandbox:** the home is `/Users/you`, `OCTOTASK_HOME` is `/Users/you/.octotask` and the git identity is `You <you@example.com>`.
-  Commands get an empty stdin and no terminal, so no question can be answered, `octok up` cannot run and a command still running after 120 seconds fails.
+  Commands get an empty stdin and no terminal, so no question can be answered, and a command still running after 120 seconds fails.
 - **Fixtures:** the remotes `git@github.com:acme/shop-frontend.git`, `shop-backend.git` and `shop-agent.git` are local, with `main`, `staging` and a few more branches, and `shop-backend` has the pull request #12.
   Every `ssh` host, such as `api-dev-1`, is one fake machine with the user `ubuntu`.
   Dates are relative to a fixed "now", and a commit made in an example is ten minutes old.

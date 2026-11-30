@@ -32,6 +32,7 @@ Commands:
 - [`octok checkout`](#octok-checkout): Print the path of the workspace of a branch, creating it when the branch is on a remote
 - [`octok pull`](#octok-pull): Fetch, then fast-forward each worktree of a workspace to its remote branch
 - [`octok up`](#octok-up): Start the repos of a workspace, each with its `run` command, until Ctrl-C
+- [`octok logs`](#octok-logs): Show the last run of a workspace: how each repo ended and where its output is
 - [`octok open`](#octok-open): Open each repo of a workspace in a window of an editor, on the machine where it lives
 - [`octok dev`](#octok-dev): Manage the dev changes: what every new workspace gets and no commit contains
 - [`octok pr`](#octok-pr): Work with pull requests
@@ -301,6 +302,23 @@ Arguments:
 Options:
 
 - `-b, --branch <BRANCH>`: Branch of the workspace (defaults to the workspace of the current directory)
+
+## `octok logs`
+
+Show the last run of a workspace: how each repo ended and where its output is
+
+```text
+Usage: octok logs [OPTIONS] [REPO]
+```
+
+Arguments:
+
+- `[REPO]`: Key or alias of the repo whose output to print
+
+Options:
+
+- `-b, --branch <BRANCH>`: Branch of the workspace (defaults to the workspace of the current directory)
+- `--run <ID>`: Run to show, as its folder is named (defaults to the last one)
 
 ## `octok open`
 

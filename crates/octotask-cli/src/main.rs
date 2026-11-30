@@ -14,7 +14,7 @@ use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
     Editor, Error, Gh, Home, Location, NewRepo, NewWorkspace, OriginBranches, Project, Registry,
     RepoChanges, Result, Ssh, Stopper, WorkspaceRepoChanges, check_remote_branch,
-    checkout_workspace, create_workspace, dev_changes, fetch_repos, locate_workspace,
+    checkout_workspace, create_workspace, dev_changes, fetch_repos, find_run, locate_workspace,
     open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
     resolve_location, review_workspace, save_dev_changes, set_project_location, start_workspace,
     status, unregister_repo, update_repo, update_workspace_repo, workspace_name,
@@ -30,8 +30,8 @@ use prompts::{
 use utils::{
     LOCAL, Output, ProjectDocument, RepoDocument, Report, confirm, print_dev_changes,
     print_fetch_report, print_open_report, print_projects, print_pull_report, print_repos,
-    print_status, print_up_event, print_usage_failure, print_workspace, repo_label,
-    report_exit_code, up_labels,
+    print_run, print_status, print_up_event, print_usage_failure, print_workspace, repo_label,
+    report_exit_code,
 };
 
 /// Exit code of a command ended by Ctrl-C, as shells report it.
@@ -123,6 +123,17 @@ enum Command {
         /// Branch of the workspace (defaults to the workspace of the current directory)
         #[arg(short, long)]
         branch: Option<String>,
+    },
+    /// Show the last run of a workspace: how each repo ended and where its output is
+    Logs {
+        /// Key or alias of the repo whose output to print
+        repo: Option<String>,
+        /// Branch of the workspace (defaults to the workspace of the current directory)
+        #[arg(short, long)]
+        branch: Option<String>,
+        /// Run to show, as its folder is named (defaults to the last one)
+        #[arg(long, value_name = "ID")]
+        run: Option<String>,
     },
     /// Open each repo of a workspace in a window of an editor, on the machine where it lives
     ///
@@ -566,6 +577,16 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
         }
         Command::Up { repos, branch } => {
             return up(&registry, explicit_project, branch.as_deref(), &repos, out);
+        }
+        Command::Logs { repo, branch, run } => {
+            logs(
+                &registry,
+                explicit_project,
+                branch.as_deref(),
+                repo.as_deref(),
+                run.as_deref(),
+                out,
+            )?;
         }
         Command::Open {
             editor,
@@ -1026,18 +1047,19 @@ fn up(
     let project = registry.load_project(&project_name)?;
     let running = start_workspace(registry.home(), &project, &workspace, &as_strs(repos))?;
     let interrupted = stop_on_signal(running.stopper());
-    let labels = up_labels(&project, running.started());
+    let labels = running.labels();
     let started = json!({
         "event": "started",
         "project": project_name,
         "workspace": workspace,
         "repos": running.started().collect::<Vec<_>>(),
+        "logs": running.logs(),
     });
-    out.result(&started, |_| {});
+    out.result(&started, |_| {
+        eprintln!("logs: {}", running.logs().display())
+    });
     let all_succeeded = running.wait(|event| {
-        out.result(&event, |event| {
-            print_up_event(&labels, *event, interrupted.load(Ordering::SeqCst));
-        });
+        out.result(&event, |event| print_up_event(&labels, *event));
     });
     Ok(if interrupted.load(Ordering::SeqCst) {
         ExitCode::from(INTERRUPTED)
@@ -1046,6 +1068,23 @@ fn up(
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Shows the run `run` of the workspace, or its last one; with `repo`, what that repo printed.
+fn logs(
+    registry: &Registry,
+    explicit_project: Option<&str>,
+    branch: Option<&str>,
+    repo: Option<&str>,
+    run: Option<&str>,
+    out: Output,
+) -> Result<()> {
+    let usage = "octok logs --branch <branch>";
+    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let project = registry.load_project(&project_name)?;
+    let key = repo.map(|repo| project.resolve_repo(repo)).transpose()?;
+    let run = find_run(registry.home(), &project, &workspace, run, key)?;
+    print_run(out, &run, key)
 }
 
 fn open_editor(

@@ -60,6 +60,75 @@ fn a_path_is_written_as_text() {
 }
 
 #[test]
+fn a_workspace_without_runs_says_how_to_start_one() {
+    let workspace = "feat-login".to_string();
+    let no_runs = Error::NoRuns {
+        workspace: workspace.clone(),
+        repo: None,
+    };
+    let none_of_repo = Error::NoRuns {
+        workspace,
+        repo: Some("backend".to_string()),
+    };
+
+    assert_eq!(no_runs.kind(), ErrorKind::NotFound);
+    assert_eq!(
+        serde_json::to_value(&no_runs).unwrap(),
+        json!({
+            "code": "no_runs",
+            "message": "workspace `feat-login` has no run: start one with `octok up`",
+            "workspace": "feat-login",
+            "repo": null,
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&none_of_repo).unwrap(),
+        json!({
+            "code": "no_runs",
+            "message": "workspace `feat-login` has no run of repo `backend`: start one with `octok up`",
+            "workspace": "feat-login",
+            "repo": "backend",
+        })
+    );
+}
+
+#[test]
+fn an_unknown_run_is_named() {
+    let no_run = Error::RunNotFound {
+        workspace: "feat-login".to_string(),
+        run: "20261129-145742".to_string(),
+        repo: None,
+    };
+    let not_of_repo = Error::RunNotFound {
+        workspace: "feat-login".to_string(),
+        run: "20261129-145742".to_string(),
+        repo: Some("backend".to_string()),
+    };
+
+    assert_eq!(no_run.kind(), ErrorKind::NotFound);
+    assert_eq!(
+        serde_json::to_value(&no_run).unwrap(),
+        json!({
+            "code": "run_not_found",
+            "message": "workspace `feat-login` has no run `20261129-145742`",
+            "workspace": "feat-login",
+            "run": "20261129-145742",
+            "repo": null,
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&not_of_repo).unwrap(),
+        json!({
+            "code": "run_not_found",
+            "message": "run `20261129-145742` of workspace `feat-login` did not start repo `backend`",
+            "workspace": "feat-login",
+            "run": "20261129-145742",
+            "repo": "backend",
+        })
+    );
+}
+
+#[test]
 fn every_class_of_failure_has_its_errors() {
     let text = |value: &str| value.to_string();
     let classified = [

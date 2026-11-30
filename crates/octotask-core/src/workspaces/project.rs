@@ -4,7 +4,7 @@ use super::workspace::workspace_names;
 use crate::adapters::Files;
 use crate::{Error, Home, Location, Registry, Result};
 
-/// Deletes a project together with the caches of its repos, on every machine.
+/// Deletes a project together with the caches of its repos, on every machine, and its logs here.
 /// Refused while it has workspaces, because they may hold work that exists nowhere else:
 /// `force` deletes them too.
 pub fn remove_project(registry: &Registry, name: &str, force: bool) -> Result<()> {
@@ -28,6 +28,7 @@ pub fn remove_project(registry: &Registry, name: &str, force: bool) -> Result<()
             remove_home_if_empty(&files, &home);
         }
     }
+    Files::new(&Location::Local).remove_dir_all(&home.project_logs_dir(&name))?;
     registry.remove_project(&name)
 }
 

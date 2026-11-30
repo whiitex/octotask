@@ -143,6 +143,18 @@ pub enum Error {
         "repo `{repo}` has no worktree in workspace `{workspace}`: add it with `octok checkout <branch>`"
     )]
     NoWorktree { repo: String, workspace: String },
+    #[error("workspace `{workspace}` has no run{}: start one with `octok up`", of_repo(.repo))]
+    NoRuns {
+        workspace: String,
+        repo: Option<String>,
+    },
+    /// `repo` is set when the run exists but did not start it.
+    #[error("{}", run_not_found(.workspace, .run, .repo))]
+    RunNotFound {
+        workspace: String,
+        run: String,
+        repo: Option<String>,
+    },
     #[error(
         "the dev changes of `{repo}` no longer apply to: {}\nThe branch changed the same lines, or lacks those files. `--allow-stale-dev` creates the workspace with those files as they are in git: make the dev changes again there, then run `octok dev save`.",
         .files.join(", ")
@@ -227,6 +239,8 @@ impl Error {
             | Self::NothingToRun(_)
             | Self::NoRunCommand(_)
             | Self::NoWorktree { .. }
+            | Self::NoRuns { .. }
+            | Self::RunNotFound { .. }
             | Self::UndefinedVariable { .. }
             | Self::DevFileNotFound(_)
             | Self::TopicNotFound(_) => ErrorKind::NotFound,
@@ -369,6 +383,17 @@ impl Error {
             Self::NoWorktree { repo, workspace } => {
                 ("no_worktree", json!({"repo": repo, "workspace": workspace}))
             }
+            Self::NoRuns { workspace, repo } => {
+                ("no_runs", json!({"workspace": workspace, "repo": repo}))
+            }
+            Self::RunNotFound {
+                workspace,
+                run,
+                repo,
+            } => (
+                "run_not_found",
+                json!({"workspace": workspace, "run": run, "repo": repo}),
+            ),
             Self::StaleDevChanges { repo, files } => {
                 ("stale_dev_changes", json!({"repo": repo, "files": files}))
             }
@@ -421,6 +446,20 @@ fn indented(lines: &[String]) -> String {
         .map(|line| format!("  {line}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn of_repo(repo: &Option<String>) -> String {
+    match repo {
+        Some(key) => format!(" of repo `{key}`"),
+        None => String::new(),
+    }
+}
+
+fn run_not_found(workspace: &str, run: &str, repo: &Option<String>) -> String {
+    match repo {
+        Some(key) => format!("run `{run}` of workspace `{workspace}` did not start repo `{key}`"),
+        None => format!("workspace `{workspace}` has no run `{run}`"),
+    }
 }
 
 /// The tool's own stderr, on the lines after octok's summary.

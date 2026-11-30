@@ -5,6 +5,7 @@ mod dev;
 mod open;
 mod project;
 mod repos;
+mod runs;
 mod up;
 mod workspace;
 
@@ -15,6 +16,7 @@ pub use repos::{
     FetchOutcome, NewRepo, RepoChanges, RepoResult, WorkspaceRepoChanges, check_remote_branch,
     fetch_repos, register_repo, unregister_repo, update_repo, update_workspace_repo,
 };
+pub use runs::{Outcome, RepoRun, Run, RunState, RunSummary, find_run};
 pub use up::{Running, Stopper, UpEvent, start_workspace};
 pub use workspace::{
     Checkout, CheckoutOutcome, NewCheckout, NewWorkspace, PullOutcome, RepoStatus, Status,
