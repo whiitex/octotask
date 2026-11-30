@@ -33,8 +33,9 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
   It copies every 5 seconds while the commands of the repository run, and one last time after they end, before `octok up` returns.
 - **Paths:** a log path that does not exist is skipped, and a file deleted in the checkout stays in the copy.
   A log path that is a symbolic link is followed, and its files are copied into a real folder.
-- **Copy needs:** `rsync` on this machine, and `rsync` and `find` on the other machine of a repository that lives elsewhere.
+- **Copy needs:** `rsync` on this machine, `find` on the machine of the repository, and `rsync` there too when it is another machine.
   Without `rsync` here, `octok up` starts nothing when a repository to start has log paths, and fails with ``` `rsync` not found``` and exit code 7.
+  Without `find` on the machine of such a repository, `octok up` starts nothing and fails with ``` `sh (mark logs)` failed``` and exit code 1.
 - **Copy errors:** a copy that fails prints ``warning: cannot copy the logs of `<repo key>`: <error>`` once per repository.
   The commands go on, the next copy tries again, and the exit code does not change.
 - **Run id:** the local date and time of the start, `YYYYMMDD-HHMMSS`, with `-2`, `-3` and so on for runs started in the same second.

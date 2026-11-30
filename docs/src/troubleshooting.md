@@ -166,6 +166,7 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 | ``invalid env `<name>` of repo `<repo>`: <reason>`` | `invalid_env`, 2 | Follow the [rules](commands/up.md#rules) of names, values and templates. |
 | ``invalid log path `<path>` of repo `<repo>`: <reason>`` | `invalid_log_path`, 2 | Give a path inside the checkout, as the [allowed values](reference/configuration.md#allowed-values) say, or fix it in the project file. |
 | ``` `rsync` not found: install it or add it to PATH``` | `tool_not_found`, 7 | Install `rsync`: `octok up` needs it for a repository with [log files](commands/logs.md#rules). |
+| ``` `sh (mark logs)` failed in <dir> (exit status: 127)```, then a line saying that `find` is not found | `command_failed`, 1 | Install `find` on the machine of the repository: `octok up` needs it for a repository with [log files](commands/logs.md#rules), and starts nothing without it. |
 | ``repo `shop-agent` has no worktree in workspace ...`` | `no_worktree`, 3 | See the next section. |
 | ``workspace `feat-login` has no run ...`` | `no_runs`, 3 | Start it with `octok up`, or with `octok up <repo>` for a repository that no [kept run](commands/logs.md) started. |
 | ``workspace `feat-login` has no run `<id>` `` | `run_not_found`, 3 | Use the id of a [kept run](commands/logs.md), or leave out `--run`. |
@@ -174,7 +175,7 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 `<repo> | ended (exit status: N)` says how each repository ended, and a repository whose setup failed is not started: read the output above its `$ <setup command>` line, which `octok logs <repo>` prints again.
 ``warning: <path>: <reason>`` during `octok up` says that a write to the run folder failed: the commands go on, and [Logs](commands/logs.md) says what is saved.
 ``warning: cannot copy the logs of `<repo>`: <error>`` says that a copy of the [log files](commands/logs.md#rules) failed: the commands go on, and the next copy tries again.
-For a repository on another machine, check that `rsync` and `find` are installed there.
+For a repository on another machine, check that `rsync` is installed there.
 See [Running](commands/up.md) for the exit codes.
 
 ```console
