@@ -409,10 +409,10 @@ struct RepoSetArgs {
     no_env: Vec<String>,
     /// File or folder the code of the repo writes its logs to, relative to the checkout: octok up
     /// copies what changes there. Can be repeated
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
     log: Vec<String>,
     /// Stop copying a log path: can be repeated
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
     no_log: Vec<String>,
     /// Change the run command and the env values in the workspace of this branch only
     #[arg(

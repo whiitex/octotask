@@ -2539,6 +2539,19 @@ fn repo_set_reads_a_log_path_with_a_trailing_slash_as_the_same_path() {
 }
 
 #[test]
+fn repo_set_accepts_a_log_path_that_starts_with_a_hyphen() {
+    let env = Env::with_repos(&["agent"]);
+
+    let document = env.json(&["repo", "set", "agent", "--log", "-odd", "--json"]);
+    assert_eq!(document["repo"]["logs"], serde_json::json!(["-odd"]));
+
+    env.octok(&["repo", "set", "agent", "--no-log", "-odd"])
+        .assert()
+        .success();
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+}
+
+#[test]
 fn repo_set_refuses_an_unusable_log_path() {
     let env = Env::with_repos(&["agent"]);
 
