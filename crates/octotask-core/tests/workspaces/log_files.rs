@@ -158,6 +158,23 @@ fn a_log_path_that_is_a_link_to_a_file_is_copied_as_its_content() {
 }
 
 #[test]
+fn a_file_whose_name_holds_a_newline_is_copied_under_its_name() {
+    let fx = api_with_logs(
+        r#"echo call > "logs/a
+b.log""#,
+        &["logs"],
+    );
+    write_before_the_run(&fx, "logs/old.log", "old\n");
+    write_before_the_run(&fx, "b.log", "outside the log paths\n");
+
+    let (run, seen) = run(&fx);
+
+    assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
+    assert_eq!(read(&files(&run).join("logs/a\nb.log")), "call\n");
+    assert!(!files(&run).join("b.log").exists());
+}
+
+#[test]
 fn files_are_copied_while_the_repo_still_runs() {
     let fx = api_with_logs(
         "mkdir -p logs && echo early > logs/a.log && sleep 300",

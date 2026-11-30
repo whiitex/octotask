@@ -29,7 +29,7 @@ fn files_are_copied_with_their_relative_paths() {
     copy_files(
         &Location::Local,
         &from,
-        "logs/tools/a b.log\n./server.log\n",
+        "logs/tools/a b.log\0./server.log\0",
         &to,
     )
     .unwrap();
@@ -60,7 +60,7 @@ fn files_are_copied_from_another_machine() {
         let tmp = TempDir::new().unwrap();
         let to = tmp.path().join("files");
 
-        copy_files(&vm, &checkout, "./logs/a b.log\n./-odd\n", &to).unwrap();
+        copy_files(&vm, &checkout, "./logs/a b.log\0./-odd\0", &to).unwrap();
 
         assert_eq!(read(&to.join("logs/a b.log")), "call\n");
         assert_eq!(read(&to.join("-odd")), "odd\n");
@@ -85,7 +85,7 @@ fn a_link_to_a_file_is_copied_as_its_content_from_another_machine() {
         let tmp = TempDir::new().unwrap();
         let to = tmp.path().join("files");
 
-        copy_files(&vm, &checkout, "./server.log\n", &to).unwrap();
+        copy_files(&vm, &checkout, "./server.log\0", &to).unwrap();
 
         let copied = to.join("server.log");
         assert!(fs::symlink_metadata(&copied).unwrap().is_file());
@@ -104,7 +104,7 @@ fn a_missing_rsync_is_tool_not_found() {
         let tmp = TempDir::new().unwrap();
 
         let required = require_rsync().unwrap_err();
-        let copied = copy_files(&Location::Local, tmp.path(), "a.log\n", tmp.path()).unwrap_err();
+        let copied = copy_files(&Location::Local, tmp.path(), "a.log\0", tmp.path()).unwrap_err();
 
         assert!(
             matches!(required, Error::ToolNotFound("rsync")),

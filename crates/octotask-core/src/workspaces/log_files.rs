@@ -20,7 +20,7 @@ do :; done
 printf '%s\n' "$marker"
 "#;
 
-/// Prints the files under the log paths `$3...` of the checkout `$1` newer than the marker `$2`.
+/// Prints the files under the log paths `$3...` of the checkout `$1` newer than the marker `$2`, each ended by a NUL.
 const CHANGED: &str = r#"
 cd "$1" || exit
 marker=$2
@@ -28,7 +28,7 @@ shift 2
 for path in "$@"; do
     # The `./` keeps a path that starts with `-` from being an option; `-H` follows a path that is a link.
     [ -e "./$path" ] || continue
-    find -H "./$path" -type f -newer "$marker" || exit
+    find -H "./$path" -type f -newer "$marker" -print0 || exit
 done
 "#;
 

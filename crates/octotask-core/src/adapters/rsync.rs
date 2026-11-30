@@ -8,14 +8,14 @@ use crate::{Error, Location, Result};
 const PROGRAM: &str = "rsync";
 
 /// `--copy-links` copies a log path that is a link to a file as that file, not as a link.
-const OPTIONS: [&str; 3] = ["-a", "--copy-links", "--files-from=-"];
+const OPTIONS: [&str; 4] = ["-a", "--copy-links", "--from0", "--files-from=-"];
 
 /// Fails with `ToolNotFound("rsync")` when this machine has no `rsync`.
 pub fn require_rsync() -> Result<()> {
     run_checked(PROGRAM, Place::here(), &["--version"]).map(drop)
 }
 
-/// Copies `files`, one path per line relative to `from` on the machine of `location`, into `to` on this machine.
+/// Copies `files`, paths relative to `from` on the machine of `location` each ended by a NUL, into `to` on this machine.
 pub fn copy_files(location: &Location, from: &Path, files: &str, to: &Path) -> Result<()> {
     if files.is_empty() {
         return Ok(());
