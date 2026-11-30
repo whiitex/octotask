@@ -19,7 +19,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 | `octok repo set <repo> --run <command>` | Sets the run command. `--no-run` removes it. |
 | `octok repo set <repo> --setup <command>` | Sets the setup command. `--no-setup` removes it. |
 | `octok repo set <repo> --env <name>=<value>` | Sets an env value. `--no-env <name>` removes it. |
-| `octok repo set <repo> --log <path>` | Copies the log files under that path of the checkout to each run: see [Logs](logs.md). `--no-log <path>` stops it. |
+| `octok repo set <repo> --log <path>` | Declares a log path: see [Repositories](repo.md). |
 | `... --branch <branch>` | Applies `--run`, `--no-run`, `--env` or `--no-env` to the workspace of that branch only, even before it exists. |
 | `octok up [<repo>...] [-b <branch>]` | Starts the named repositories, or every one with a run command. |
 

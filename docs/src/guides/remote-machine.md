@@ -10,7 +10,7 @@ The examples keep `shop-frontend` on the laptop and `shop-backend` on the machin
 1. Check that `ssh api-dev-1 true` connects by itself, with no question.
    The user, the port and the key come from your `~/.ssh/config`, and `octok` stores none of them.
 2. On the other machine, check that `git --version` is 2.37 or newer, and that the machine reaches the git remotes by itself: give it its own key, or set `ForwardAgent yes` for that host.
-   A repository with [log files](../commands/logs.md#rules) needs `rsync` there too.
+   A repository with [log files](../commands/logs.md#rules) needs `rsync` and `find` there too.
 3. If the key has a passphrase, type it once with `octok set-ssh-passphrase api-dev-1`.
 4. Give the repository its [location](../concepts.md#location): `octok repo add <url> --location api-dev-1`, or `octok repo set <repo> --location api-dev-1`.
    Put a whole project there with `octok project set --location api-dev-1`, or one workspace with `octok branch <branch> --location api-dev-1`.

@@ -60,6 +60,7 @@ A `<repo>` is a key or an alias.
   An unusable answer is asked again, and nothing is asked with every option, `--json`, or no terminal.
 - **`set`** needs one option at least, and refuses an option with its own `--no-` form, or the same env name set and removed.
   A log path follows the rules of [allowed values](../reference/configuration.md#allowed-values), and one both added and removed is refused.
+  A trailing `/` is dropped, so `--log logs/` saves `logs`, and `logs/` and `logs` are one path.
   Adding a log path twice keeps it once, and removing one that is not there is not an error.
   It prints ``updated `<repo>` in <project>`` with the new alias, or ``updated `<repo>` in workspace `<workspace>` of <project>`` with `--branch`.
   A change of base, URL or location fetches the clone first, and if that fails nothing changes.
@@ -184,7 +185,7 @@ $ octok repo set shop-agent --base develop
 error: repo `shop-agent` has no branch `develop` on its remote
 $ octok repo set shop-agent --log ../logs
 error: invalid log path `../logs` of repo `shop-agent`: must not contain `..`
-$ octok repo set shop-agent --log logs --no-log logs
+$ octok repo set shop-agent --log logs/ --no-log logs
 error: invalid log path `logs` of repo `shop-agent`: is both added and removed
 ```
 

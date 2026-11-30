@@ -50,7 +50,7 @@ workspaces:
 ## Installation
 
 Requires macOS or Linux and `git` 2.37 or newer.
-`gh`, signed in, is needed only for `octok pr review`, `ssh` only for repositories on another machine, `rsync` only for repositories with log files, on both machines, and one of `code`, `cursor`, `windsurf` or `codium` only for `octok open`.
+`gh`, signed in, is needed only for `octok pr review`, `ssh` only for repositories on another machine, `rsync` only for repositories with log files, on this machine and, with `find`, on the other machine of a repository that lives elsewhere, and one of `code`, `cursor`, `windsurf` or `codium` only for `octok open`.
 
 From a release, for example on Apple silicon:
 

@@ -14,7 +14,7 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
 
 | Command | What it does |
 |---|---|
-| `octok repo set <repo> --log <path>` | Copies the log files under `<path>` of the checkout to each run. `--no-log <path>` stops it. Both can be repeated. |
+| `octok repo set <repo> --log <path>` | Declares a log path: see [Repositories](repo.md). |
 | `octok logs` | Prints one line per repository of the last run, with how it ended and its terminal log, then the run folder. |
 | `octok logs <repo>` | Prints the terminal log of the repository, from the last run that started it. |
 | `... -b <branch>` | Reads the workspace of that branch, from anywhere. |
@@ -31,11 +31,12 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
   `repos/<repo key>/files/` holds the copies of the log files of the repository.
 - **Log files:** for each `--log` path of a repository, `octok up` copies the files changed there since the run started to `repos/<repo key>/files/`, under the same path as in the checkout.
   It copies every 5 seconds while the commands of the repository run, and one last time after they end, before `octok up` returns.
-  A path that does not exist is skipped, and a file deleted in the checkout stays in the copy.
-  A log path that is itself a symbolic link is not followed, so nothing is copied from it.
-  The copy needs `rsync` on this machine, and `rsync` and `find` on the other machine of a repository that lives elsewhere.
+- **Paths:** a log path that does not exist is skipped, and a file deleted in the checkout stays in the copy.
+  A log path that is a symbolic link is followed, and its files are copied into a real folder.
+- **Copy needs:** `rsync` on this machine, and `rsync` and `find` on the other machine of a repository that lives elsewhere.
   Without `rsync` here, `octok up` starts nothing when a repository to start has log paths, and fails with ``` `rsync` not found``` and exit code 7.
-  A copy that fails prints ``warning: cannot copy the logs of `<repo key>`: <error>`` once per repository: the commands go on, the next copy tries again, and the exit code does not change.
+- **Copy errors:** a copy that fails prints ``warning: cannot copy the logs of `<repo key>`: <error>`` once per repository.
+  The commands go on, the next copy tries again, and the exit code does not change.
 - **Run id:** the local date and time of the start, `YYYYMMDD-HHMMSS`, with `-2`, `-3` and so on for runs started in the same second.
   `latest` is a link to the last run started.
 - **Ten runs** of a workspace are kept: each `octok up` deletes the older ones, but never a run still going.
