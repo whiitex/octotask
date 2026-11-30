@@ -4,7 +4,7 @@ use serde::ser::{SerializeMap, Serializer};
 use super::cache::Cache;
 use super::dev::Store;
 use super::workspace::{workspace_name, workspaces_with_repo};
-use crate::config::{validate_branch, without_trailing_slash};
+use crate::config::{canonical_log_path, validate_branch};
 use crate::{Error, Home, Location, OriginBranches, Project, Registry, Result};
 
 /// What a command that goes through the repos one by one did for one of them.
@@ -316,13 +316,13 @@ fn apply_env(
     env.iter().try_for_each(|(name, value)| set(name, *value))
 }
 
-/// Adds and removes the log paths, once none of them is both added and removed.
+/// Adds and removes the log paths as typed, for the errors, once none is both added and removed.
 fn apply_logs(project: &mut Project, key: &str, logs: &[(&str, bool)]) -> Result<()> {
-    let logs: Vec<(&str, bool)> = logs
+    let canonical: Vec<(&str, bool)> = logs
         .iter()
-        .map(|&(path, added)| (without_trailing_slash(path), added))
+        .map(|&(path, added)| (canonical_log_path(path), added))
         .collect();
-    if let Some(path) = contradicted(&logs, |added| *added) {
+    if let Some(path) = contradicted(&canonical, |added| *added) {
         return Err(Error::InvalidLogPath {
             repo: key.to_string(),
             path: path.to_string(),

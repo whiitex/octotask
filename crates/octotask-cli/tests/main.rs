@@ -2546,6 +2546,10 @@ fn repo_set_refuses_an_unusable_log_path() {
         .assert()
         .code(2)
         .stderr("error: invalid log path `/var/log` of repo `agent`: must be relative to the checkout\n");
+    env.octok(&["repo", "set", "agent", "--log", "/var/log/"])
+        .assert()
+        .code(2)
+        .stderr("error: invalid log path `/var/log/` of repo `agent`: must be relative to the checkout\n");
     env.octok(&["repo", "set", "agent", "--log", "logs", "--no-log", "logs"])
         .assert()
         .code(2)

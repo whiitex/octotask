@@ -900,6 +900,26 @@ fn an_unusable_log_path_is_refused() {
 }
 
 #[test]
+fn a_hand_written_log_path_with_a_trailing_slash_is_the_same_path() {
+    let dir = TempDir::new().unwrap();
+    let registry = Registry::new(Home::new(dir.path().to_path_buf()));
+    registry.init_project("deeptree", "main").unwrap();
+    fs::write(
+        registry.home().project_file("deeptree"),
+        "version: 1\nname: deeptree\nbase: main\nrepos:\n  backend:\n    url: git@github.com:org/backend.git\n    logs:\n    - logs/\n    - server.log\n    - logs\n",
+    )
+    .unwrap();
+
+    let mut project = registry.load_project("deeptree").unwrap();
+
+    assert_eq!(project.repos["backend"].logs, ["logs", "server.log"]);
+    project.add_repo_log("backend", "logs").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["logs", "server.log"]);
+    project.remove_repo_log("backend", "logs").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["server.log"]);
+}
+
+#[test]
 fn a_project_file_with_an_unusable_log_path_is_refused() {
     let dir = TempDir::new().unwrap();
     let registry = Registry::new(Home::new(dir.path().to_path_buf()));

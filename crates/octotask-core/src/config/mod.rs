@@ -8,5 +8,5 @@ mod registry;
 pub use location::Location;
 pub(crate) use location::{is_local, remote_path, split_destination, validate_host};
 pub use project::{Project, Repo, WorkspaceRepo, WorkspaceSettings, repo_key_from_url};
-pub(crate) use project::{validate_branch, without_trailing_slash};
+pub(crate) use project::{canonical_log_path, validate_branch};
 pub use registry::Registry;

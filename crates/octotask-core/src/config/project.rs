@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::env::check_env;
 use super::location::Location;
@@ -49,7 +49,11 @@ pub struct Repo {
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub env: IndexMap<String, String>,
     /// Files and folders the code of the repo writes its logs to, relative to the checkout.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "canonical_log_paths"
+    )]
     pub logs: Vec<String>,
 }
 
@@ -287,8 +291,7 @@ impl Project {
     /// Adds a log path to the repo. One that is already there is kept once.
     pub fn add_repo_log(&mut self, key: &str, path: &str) -> Result<()> {
         let repo = self.repo_mut(key)?;
-        checked_log_path(key, path)?;
-        let path = without_trailing_slash(path);
+        let path = checked_log_path(key, path)?;
         if !repo.logs.iter().any(|log| log == path) {
             repo.logs.push(path.to_string());
         }
@@ -297,7 +300,7 @@ impl Project {
 
     /// Removes a log path from the repo. One that is not there is not an error.
     pub fn remove_repo_log(&mut self, key: &str, path: &str) -> Result<()> {
-        let path = without_trailing_slash(path);
+        let path = canonical_log_path(path);
         self.repo_mut(key)?.logs.retain(|log| log != path);
         Ok(())
     }
@@ -659,15 +662,29 @@ fn checked_env(repo: &str, name: &str, value: &str) -> Result<()> {
 }
 
 /// `logs/` is the folder `logs`. A path of slashes only is left as it is, to be refused.
-pub(crate) fn without_trailing_slash(path: &str) -> &str {
+pub(crate) fn canonical_log_path(path: &str) -> &str {
     match path.trim_end_matches('/') {
         "" => path,
         trimmed => trimmed,
     }
 }
 
-/// A log path stays inside the checkout, and on one line.
-fn checked_log_path(repo: &str, path: &str) -> Result<()> {
+/// The log paths of a project file, canonical and each once.
+fn canonical_log_paths<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error> {
+    let mut paths: Vec<String> = Vec::new();
+    for path in Vec::<String>::deserialize(deserializer)? {
+        let path = canonical_log_path(&path);
+        if !paths.iter().any(|kept| kept == path) {
+            paths.push(path.to_string());
+        }
+    }
+    Ok(paths)
+}
+
+/// A log path stays inside the checkout, and on one line. Returns it canonical.
+fn checked_log_path<'a>(repo: &str, path: &'a str) -> Result<&'a str> {
     let reason = if path.is_empty() {
         "must not be empty"
     } else if path.starts_with('/') {
@@ -677,7 +694,7 @@ fn checked_log_path(repo: &str, path: &str) -> Result<()> {
     } else if path.contains('\n') {
         "must be on one line"
     } else {
-        return Ok(());
+        return Ok(canonical_log_path(path));
     };
     Err(Error::InvalidLogPath {
         repo: repo.to_string(),
