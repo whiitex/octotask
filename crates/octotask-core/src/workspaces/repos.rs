@@ -325,9 +325,12 @@ fn apply_logs(project: &mut Project, key: &str, logs: &[(&str, bool)]) -> Result
             reason: "is both added and removed",
         });
     }
-    logs.iter().try_for_each(|(path, added)| match added {
-        true => project.add_repo_log(key, path),
-        false => project.remove_repo_log(key, path),
+    logs.iter().try_for_each(|(path, added)| {
+        if *added {
+            project.add_repo_log(key, path)
+        } else {
+            project.remove_repo_log(key, path)
+        }
     })
 }
 
