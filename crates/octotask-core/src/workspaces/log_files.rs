@@ -36,33 +36,26 @@ pub(crate) struct LogFiles {
     checkout: PathBuf,
     paths: Vec<String>,
     marker: String,
-    to: PathBuf,
 }
 
 impl LogFiles {
     /// Marks the start of the run on the machine of the repo.
-    pub(crate) fn start(
-        location: &Location,
-        checkout: &Path,
-        paths: &[String],
-        to: PathBuf,
-    ) -> Result<Self> {
+    pub(crate) fn start(location: &Location, checkout: &Path, paths: &[String]) -> Result<Self> {
         let printed = run_script(location, "mark logs", MARK, &[&checkout.to_string_lossy()])?;
         Ok(Self {
             location: location.clone(),
             checkout: checkout.to_path_buf(),
             paths: paths.to_vec(),
             marker: printed.trim_end_matches('\n').to_string(),
-            to,
         })
     }
 
-    /// Copies the files changed since the start. It never asks: it runs from a thread nobody watches.
-    pub(crate) fn copy(&self) -> Result<()> {
+    /// Copies the files changed since the start into `to`. It never asks: it runs from a thread nobody watches.
+    pub(crate) fn copy(&self, to: &Path) -> Result<()> {
         let checkout = self.checkout.to_string_lossy();
         let mut args = vec![checkout.as_ref(), self.marker.as_str()];
         args.extend(self.paths.iter().map(String::as_str));
         let changed = run_script_unattended(&self.location, "list logs", CHANGED, &args)?;
-        copy_files(&self.location, &self.checkout, &changed, &self.to)
+        copy_files(&self.location, &self.checkout, &changed, to)
     }
 }

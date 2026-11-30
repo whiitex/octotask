@@ -3020,6 +3020,7 @@ fn up_without_find_fails_at_the_start_of_the_logs_and_starts_nothing() {
     );
     let checkout = env.workspace_dir("feat-login").join("frontend");
     assert!(!checkout.join("started").exists());
+    assert!(!env.dir.path().join("logs").exists());
 }
 
 #[test]

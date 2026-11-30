@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, PipeReader};
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
@@ -90,19 +90,15 @@ pub fn start_workspace(
     repos: &[&str],
 ) -> Result<Running> {
     let to_run = repos_to_run(home, project, workspace, repos)?;
-    if to_run
-        .iter()
-        .any(|(member, _)| !member.repo.logs.is_empty())
-    {
-        require_rsync()?;
-    }
+    let log_files = start_log_files(&to_run)?;
     let log = RunLog::create(home, &project.name, workspace, &repo_starts(&to_run)?)?;
-    let log_files = start_log_files(&to_run, &log)?;
     let (sender, messages) = mpsc::channel();
     let mut services = Vec::new();
     for ((member, commands), log_files) in to_run.iter().zip(log_files) {
         let supervised = supervise(&member.location, &member.worktree, commands)?;
-        let copier = log_files.map(|files| Copier::start(member.key, files, sender.clone()));
+        let copier = log_files.map(|files| {
+            Copier::start(member.key, files, log.files_dir(member.key), sender.clone())
+        });
         let lifeline = follow(services.len(), supervised, copier, sender.clone());
         services.push(Service {
             repo: member.key.to_string(),
@@ -261,30 +257,35 @@ fn repo_starts<'a>(to_run: &'a [(Member, Commands)]) -> Result<Vec<RepoStart<'a>
         .collect()
 }
 
-/// Marks the start of the logs of each repo that has log paths.
-fn start_log_files(to_run: &[(Member, Commands)], log: &RunLog) -> Result<Vec<Option<LogFiles>>> {
+/// Marks the start of the logs of each repo that has log paths, once `rsync` is there to copy them.
+fn start_log_files(to_run: &[(Member, Commands)]) -> Result<Vec<Option<LogFiles>>> {
+    if to_run
+        .iter()
+        .any(|(member, _)| !member.repo.logs.is_empty())
+    {
+        require_rsync()?;
+    }
     to_run
         .iter()
         .map(|(member, _)| {
             if member.repo.logs.is_empty() {
                 return Ok(None);
             }
-            let to = log.files_dir(member.key);
-            LogFiles::start(&member.location, &member.worktree, &member.repo.logs, to).map(Some)
+            LogFiles::start(&member.location, &member.worktree, &member.repo.logs).map(Some)
         })
         .collect()
 }
 
 impl Copier {
     /// Reports only the first failed copy of the repo `key`: every later round still tries.
-    fn start(key: &str, files: LogFiles, sender: Sender<Message>) -> Self {
+    fn start(key: &str, files: LogFiles, to: PathBuf, sender: Sender<Message>) -> Self {
         let (running, ended) = mpsc::channel();
         let key = key.to_string();
         let thread = thread::spawn(move || {
             let mut warned = false;
             loop {
                 let last = ended.recv_timeout(COPY_INTERVAL) != Err(RecvTimeoutError::Timeout);
-                if let Err(error) = files.copy()
+                if let Err(error) = files.copy(&to)
                     && !warned
                 {
                     warned = true;
