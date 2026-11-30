@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
@@ -2240,6 +2241,145 @@ impl Sleeping {
 
         self.assert_stopped();
     }
+}
+
+/// `octok up` of the repo `frontend` with the log path `logs`, whose copies wait for the test:
+/// the `n`th copy writes a line to `copies.log`, then waits for the file `go-<n>`.
+/// The `rsync` that a local copy starts as its other end, `--server`, does not wait.
+struct SlowCopies {
+    env: Env,
+    dir: TempDir,
+}
+
+impl SlowCopies {
+    fn new(run: &str) -> Self {
+        let env = Env::with_repos(&["frontend"]);
+        env.octok(&["repo", "set", "frontend", "--run", run, "--log", "logs"])
+            .assert()
+            .success();
+        env.octok(&["branch", "feat/login"]).assert().success();
+        let slow = Self {
+            env,
+            dir: TempDir::new().unwrap(),
+        };
+        slow.install_rsync();
+        slow
+    }
+
+    fn install_rsync(&self) {
+        let real = Command::new("sh")
+            .args(["-c", "command -v rsync"])
+            .output()
+            .unwrap();
+        let real = String::from_utf8(real.stdout).unwrap();
+        let dir = self.dir.path().display();
+        let script = format!(
+            "#!/bin/sh\ncase $1 in --version | --server) exec '{real}' \"$@\" ;; esac\n\
+             echo copy >> '{dir}/copies.log'\nn=$(wc -l < '{dir}/copies.log')\n\
+             until [ -e \"{dir}/go-$((n))\" ]; do sleep 0.1; done\nexec '{real}' \"$@\"\n",
+            real = real.trim_end(),
+        );
+        let fake = self.dir.path().join("bin/rsync");
+        fs::create_dir_all(fake.parent().unwrap()).unwrap();
+        fs::write(&fake, script).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Starts `octok <args>` in a process group of its own, as a shell does, with its output in files.
+    fn start(&self, args: &[&str]) -> Child {
+        let mut path = OsString::from(self.dir.path().join("bin"));
+        path.push(":");
+        path.push(env::var_os("PATH").unwrap_or_default());
+        self.env
+            .octok(args)
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(fs::File::create(self.dir.path().join("stdout")).unwrap())
+            .stderr(fs::File::create(self.dir.path().join("stderr")).unwrap())
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    }
+
+    fn wait_for_copy(&self, n: usize) {
+        self.wait_until(|| self.read("copies.log").lines().count() >= n, "copy");
+    }
+
+    fn wait_for_stopping(&self) {
+        self.wait_until(|| self.read("stderr").contains("stopping..."), "stopping");
+    }
+
+    fn let_copy_end(&self, n: usize) {
+        fs::write(self.dir.path().join(format!("go-{n}")), "").unwrap();
+    }
+
+    /// Waits for `octok` to end, killing its group if it does not within the limit of `wait_until`.
+    fn finish(&self, octok: &mut Child) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while octok.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                signal_group(octok, "-KILL");
+                panic!("octok did not end: {}", self.read("stderr"));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.dir.path().join(name)).unwrap_or_default()
+    }
+
+    fn wait_until(&self, done: impl Fn() -> bool, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(
+                Instant::now() < deadline,
+                "no {what}: {}",
+                self.read("stderr")
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Sends `signal` to every process of the group `octok`, as a terminal does at Ctrl-C.
+fn signal_group(octok: &Child, signal: &str) {
+    let group = format!("-{}", octok.id());
+    let sent = Command::new("kill")
+        .args([signal, "--", &group])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+}
+
+#[test]
+fn a_stop_during_the_last_copy_keeps_how_the_repo_ended() {
+    let slow = SlowCopies::new("mkdir -p logs && echo call > logs/a.log; exit 3");
+    let mut octok = slow.start(&["up", "--branch", "feat/login", "--json"]);
+    slow.wait_for_copy(1);
+
+    let pid = octok.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    slow.wait_for_stopping();
+    slow.let_copy_end(1);
+    slow.finish(&mut octok);
+
+    let stdout = slow.read("stdout");
+    let exited = stdout
+        .lines()
+        .find(|line| line.contains(r#""event":"exited""#))
+        .unwrap_or_else(|| panic!("no exited event: {stdout}"));
+    let exited: serde_json::Value = serde_json::from_str(exited).unwrap();
+    assert_eq!(exited["outcome"], "failed", "{exited}");
+    assert_eq!(exited["code"], 3);
+    let logs = slow.env.json(&["--json", "logs", "--branch", "feat/login"]);
+    assert_eq!(logs["repos"][0]["outcome"], "failed");
 }
 
 #[test]

@@ -64,12 +64,27 @@ struct Service {
     repo: String,
     /// `None` once the commands were asked to stop, or have ended.
     lifeline: Option<Lifeline>,
+    /// How the commands ended, decided then and reported after the last copy of the log files.
+    end: Option<(ExitStatus, Outcome)>,
 }
 
 enum Message {
-    Output { service: usize, line: String },
-    Exited { service: usize, status: ExitStatus },
-    Warning { message: String },
+    Output {
+        service: usize,
+        line: String,
+    },
+    /// The commands ended.
+    Ended {
+        service: usize,
+        status: ExitStatus,
+    },
+    /// The last copy of the log files after `Ended` is done.
+    Exited {
+        service: usize,
+    },
+    Warning {
+        message: String,
+    },
     Stop,
 }
 
@@ -103,6 +118,7 @@ pub fn start_workspace(
         services.push(Service {
             repo: member.key.to_string(),
             lifeline: Some(lifeline),
+            end: None,
         });
     }
     Ok(Running {
@@ -158,17 +174,21 @@ impl Running {
                     });
                     self.record(&mut on_event, |log| log.output(service, &line));
                 }
-                Message::Exited { service, status } => {
-                    running -= 1;
+                Message::Ended { service, status } => {
                     all_succeeded &= status.success();
-                    self.services[service].lifeline = None;
                     let outcome = Outcome::of(status, stopping);
+                    self.services[service].lifeline = None;
+                    self.services[service].end = Some((status, outcome));
+                    self.record(&mut on_event, |log| log.exited(service, status, outcome));
+                }
+                Message::Exited { service } => {
+                    running -= 1;
+                    let (status, outcome) = self.services[service].end.expect("ended before");
                     on_event(UpEvent::Exited {
                         repo: &self.services[service].repo,
                         status,
                         outcome,
                     });
-                    self.record(&mut on_event, |log| log.exited(service, status, outcome));
                 }
                 Message::Warning { message } => on_event(UpEvent::Warning { message: &message }),
                 Message::Stop => {
@@ -328,10 +348,11 @@ fn follow(
             let _ = sender.send(Message::Output { service, line });
         });
         let status = process.wait().expect("the command is waited for once");
+        let _ = sender.send(Message::Ended { service, status });
         if let Some(copier) = copier {
             copier.finish();
         }
-        let _ = sender.send(Message::Exited { service, status });
+        let _ = sender.send(Message::Exited { service });
     });
     lifeline
 }
