@@ -3006,7 +3006,7 @@ fn up_without_find_fails_at_the_start_of_the_logs_and_starts_nothing() {
 
     let out = env
         .octok(&["up", "--branch", "feat/login", "--json"])
-        .env("PATH", path_with_only(&env, &["git", "sh", "rsync"]))
+        .env("PATH", path_with_only(&env, &["git", "sh", "rsync", "rm"]))
         .output()
         .unwrap();
 
@@ -3021,6 +3021,8 @@ fn up_without_find_fails_at_the_start_of_the_logs_and_starts_nothing() {
     let checkout = env.workspace_dir("feat-login").join("frontend");
     assert!(!checkout.join("started").exists());
     assert!(!env.dir.path().join("logs").exists());
+    let git_dir = git(&checkout, &["rev-parse", "--absolute-git-dir"]);
+    assert!(!Path::new(&git_dir).join("octok-logs-since.tick").exists());
 }
 
 #[test]
