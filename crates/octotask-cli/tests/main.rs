@@ -2985,6 +2985,40 @@ fn up_at_a_terminal_lists_the_log_files_unattended() {
 }
 
 #[test]
+fn up_without_find_fails_at_the_start_of_the_logs_and_starts_nothing() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--run",
+        "echo started > started",
+        "--log",
+        "logs",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    let out = env
+        .octok(&["up", "--branch", "feat/login", "--json"])
+        .env("PATH", path_with_only(&env, &["git", "sh", "rsync"]))
+        .output()
+        .unwrap();
+
+    assert_ne!(out.status.code(), Some(0));
+    let failure: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(failure["error"]["code"], "command_failed");
+    let message = failure["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("sh (mark logs)") && message.contains("find"),
+        "{message}"
+    );
+    let checkout = env.workspace_dir("feat-login").join("frontend");
+    assert!(!checkout.join("started").exists());
+}
+
+#[test]
 fn up_without_rsync_starts_nothing_when_a_repo_has_logs() {
     let env = Env::with_repos(&["frontend"]);
     env.octok(&[

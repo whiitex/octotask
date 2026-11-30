@@ -10,9 +10,9 @@ const MARK: &str = r#"
 cd "$1" || exit
 marker=$(git rev-parse --absolute-git-dir)/octok-logs-since || exit
 probe=$marker.tick
-: >"$marker" || exit
+: >"$marker" && : >"$probe" || exit
 # `-newer` is strict: waiting for the clock to tick past the marker makes every later write newer.
-until [ -n "$(find "$probe" -newer "$marker" 2>/dev/null)" ]; do
+until newer=$(find "$probe" -newer "$marker") || exit; [ -n "$newer" ]; do
     : >"$probe" || exit
 done
 rm -f "$probe" && printf '%s\n' "$marker"
