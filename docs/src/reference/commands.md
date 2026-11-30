@@ -251,6 +251,7 @@ Arguments:
 Options:
 
 - `--force`: Also discard uncommitted changes and unpushed commits
+- `--logs`: Also delete the logs of its runs, which stay otherwise
 
 ## `octok checkout`
 

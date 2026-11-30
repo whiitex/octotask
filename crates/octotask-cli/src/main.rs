@@ -16,8 +16,9 @@ use octotask_core::{
     RepoChanges, Result, Ssh, Stopper, WorkspaceRepoChanges, check_remote_branch,
     checkout_workspace, create_workspace, dev_changes, fetch_repos, find_run, locate_workspace,
     open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
-    resolve_location, review_workspace, save_dev_changes, set_project_location, start_workspace,
-    status, unregister_repo, update_repo, update_workspace_repo, workspace_name,
+    remove_workspace_and_logs, resolve_location, review_workspace, save_dev_changes,
+    set_project_location, start_workspace, status, unregister_repo, update_repo,
+    update_workspace_repo, workspace_name,
 };
 use serde_json::json;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -85,6 +86,9 @@ enum Command {
         /// Also discard uncommitted changes and unpushed commits
         #[arg(long)]
         force: bool,
+        /// Also delete the logs of its runs, which stay otherwise
+        #[arg(long)]
+        logs: bool,
         /// Branch of the workspace
         branch: String,
     },
@@ -562,9 +566,18 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             };
             open(&registry, &resolve_project()?, &workspace, out)?
         }
-        Command::Rm { force, branch } => {
+        Command::Rm {
+            force,
+            logs,
+            branch,
+        } => {
             let project_name = resolve_project()?;
-            let name = remove_workspace(&registry, &project_name, &branch, force)?;
+            let remove = if logs {
+                remove_workspace_and_logs
+            } else {
+                remove_workspace
+            };
+            let name = remove(&registry, &project_name, &branch, force)?;
             let document = json!({"project": project_name, "removed": name});
             out.result(&document, |_| {
                 println!("removed workspace `{name}` from {project_name}");

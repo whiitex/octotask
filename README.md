@@ -116,6 +116,7 @@ $ octok logs
 Every repository with a run command starts in its checkout, after its setup command the first time, the output is shown together with the name in front, and `Ctrl-C` stops them all.
 A value shared between repositories, such as the port of the backend, is written once and read by the others, and a workspace can override it to run beside another one.
 Each run is saved in `~/.octotask/logs`, on this machine: `octok logs` shows how each repository ended, and `octok logs <repo>` prints what it printed.
+`octok rm` keeps the logs of a workspace, and `octok rm --logs` deletes them too.
 The files a repository writes under its log paths, such as `logs`, are copied into the run too, and `--json` documents of a repository list those paths as `logs`.
 See [Running](https://whiitex.github.io/octotask/commands/up.html) and [Logs](https://whiitex.github.io/octotask/commands/logs.html).
 

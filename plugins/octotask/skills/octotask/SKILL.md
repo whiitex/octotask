@@ -147,7 +147,8 @@ These lose work or change what the user set up, so ask first and run them only o
 
 - `--force`, on `octok rm` and on `octok project rm`: it discards uncommitted changes and unpushed commits.
   An error message may suggest it. That is a hint for the user, not for you.
-- `octok project rm <project>`: it deletes the project and the clones of its repositories.
+- `--logs`, on `octok rm`: it deletes the logs of the runs of the workspace, which `octok rm` keeps.
+- `octok project rm <project>`: it deletes the project, the clones of its repositories and its logs.
 - `octok repo rm <repo>`: it unregisters a repository and deletes its clone.
 - Changing a location, with `--location <location>` or `--no-location` on any command: it decides on which machine the code lives.
 - `octok project init`, `octok project use`, `octok project set`, `octok repo add` and `octok repo set`: the user decides what a project contains and how it is set up.

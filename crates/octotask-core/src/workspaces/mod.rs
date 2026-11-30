@@ -22,5 +22,6 @@ pub use up::{Running, Stopper, UpEvent, start_workspace};
 pub use workspace::{
     Checkout, CheckoutOutcome, NewCheckout, NewWorkspace, PullOutcome, RepoStatus, Status,
     WorkspaceStatus, checkout_workspace, create_workspace, locate_workspace, pull_workspace,
-    remove_workspace, review_workspace, status, workspace_name, workspace_path,
+    remove_workspace, remove_workspace_and_logs, review_workspace, status, workspace_name,
+    workspace_path,
 };

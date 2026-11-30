@@ -49,7 +49,10 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
 - **Never saved:** env values, and the text of the `setup` and `run` commands outside the `$` lines of `terminal.log` and `timeline.log`.
   `run.json` and the document of `octok logs` hold neither, and never a log.
 - **Secrets:** a log, or a copied log file, holds whatever a command printed or wrote, secrets included.
-  It stays on this machine, outside the checkouts, and goes away with the workspace in [`octok rm`](workspaces.md) and with the project in [`octok project rm`](project.md).
+  It stays on this machine, outside the checkouts.
+- **After `octok rm`:** the logs of a workspace stay, and `octok logs -b <branch>` still reads them.
+  A new workspace of the same branch goes on in the same folder.
+  [`octok rm --logs <branch>`](workspaces.md) deletes them, with the workspace or after it, and [`octok project rm`](project.md) deletes those of the whole project.
 - **Write errors:** when the run folder cannot be created, nothing starts.
   When a later write fails, `octok up` prints `warning: <path>: <reason>` once and the commands go on.
   Every later write is still tried, so only what failed is missing.
@@ -200,10 +203,15 @@ error: not inside a workspace: pass its branch, as in `octok logs --branch <bran
 
 ## Example: remove the logs
 
-`octok rm` deletes the logs of the workspace with it:
+`octok rm` keeps the logs of the workspace, and `--logs` deletes them:
 
 ```console
 $ octok rm feat/new
+removed workspace `feat-new` from shop
+$ ls "$OCTOTASK_HOME/logs/shop"
+feat-cart
+feat-new
+$ octok rm --logs feat/new
 removed workspace `feat-new` from shop
 $ ls "$OCTOTASK_HOME/logs/shop"
 feat-cart

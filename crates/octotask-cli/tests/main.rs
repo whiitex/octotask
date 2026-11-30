@@ -3333,6 +3333,27 @@ fn logs_of_a_repo_prints_its_terminal_log() {
 }
 
 #[test]
+fn rm_keeps_the_logs_until_rm_with_logs_deletes_them() {
+    let env = env_with_a_run();
+    let run = last_run_dir(&env);
+
+    env.octok(&["rm", "feat/login"]).assert().success();
+    assert!(run.is_dir());
+    let stdout = env.stdout(&["logs", "web", "--branch", "feat/login"]);
+    assert_eq!(stdout, "$ echo hello\nhello\nended (exit status: 0)\n");
+
+    env.octok(&["rm", "--logs", "feat/login"])
+        .assert()
+        .success()
+        .stdout("removed workspace `feat-login` from deeptree\n");
+    assert!(!env.dir.path().join("logs/deeptree/feat-login").exists());
+    env.octok(&["rm", "--logs", "feat/login"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("no workspace for `feat/login`"));
+}
+
+#[test]
 fn logs_takes_a_run_and_refuses_one_that_does_not_exist() {
     let env = env_with_a_run();
     let first = last_run_dir(&env);
