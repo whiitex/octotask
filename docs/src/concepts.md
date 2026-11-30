@@ -39,7 +39,7 @@ A repository is a git repository registered in a project, with:
   `octok repo add --name <key>` chooses another one, as needed when two repositories have the same name.
 - **an optional alias**, a shorter name accepted wherever a key is, as in `octok repo set backend --base main`.
   Keys and aliases share one namespace, so a name always points to one repository.
-- **optionally**, its own base branch and location, and the commands `octok up` runs.
+- **optionally**, its own base branch and location, the commands `octok up` runs, and the paths of its log files.
 
 Keys and aliases follow the rules of project names, and commands print a repository as `key (alias)`.
 See [Repositories](commands/repo.md).

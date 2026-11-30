@@ -4,7 +4,7 @@ use std::fs;
 use octotask_core::{
     CheckoutOutcome, Error, Location, NewRepo, NewWorkspace, PullOutcome, Result,
     checkout_workspace, create_workspace, locate_workspace, pull_workspace, register_repo,
-    remove_workspace, review_workspace, status, workspace_path,
+    remove_workspace, remove_workspace_and_logs, review_workspace, status, workspace_path,
 };
 
 use super::{
@@ -1000,18 +1000,58 @@ fn remove_workspace_refuses_to_lose_uncommitted_or_unpushed_work() {
 }
 
 #[test]
-fn removing_a_workspace_deletes_its_logs() {
+fn removing_a_workspace_keeps_its_logs() {
     let fx = fixture_with_repos(&["frontend"]);
     create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
+    fs::create_dir_all(logs.join("run-1")).unwrap();
+
+    remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+
+    assert!(logs.join("run-1").is_dir());
+}
+
+#[test]
+fn removing_a_workspace_and_its_logs_deletes_only_its_logs() {
+    let fx = fixture_with_repos(&["frontend"]);
+    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
+        .unwrap()
+        .path;
     let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
     fs::create_dir_all(logs.join("run-1")).unwrap();
     let other = fx.home().workspace_logs_dir(PROJECT, "feat-other");
     fs::create_dir_all(&other).unwrap();
 
-    remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+    let name = remove_workspace_and_logs(&fx.registry(), PROJECT, "feat/login", false).unwrap();
 
+    assert_eq!(name, "feat-login");
+    assert!(!path.exists());
     assert!(!logs.exists());
     assert!(other.is_dir());
+}
+
+#[test]
+fn the_logs_a_removed_workspace_left_can_be_removed() {
+    let fx = fixture_with_repos(&["frontend"]);
+    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+    let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
+    fs::create_dir_all(logs.join("run-1")).unwrap();
+
+    let name = remove_workspace_and_logs(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+
+    assert_eq!(name, "feat-login");
+    assert!(!logs.exists());
+}
+
+#[test]
+fn removing_the_logs_of_a_branch_with_no_workspace_and_no_logs_is_refused() {
+    let fx = fixture_with_repos(&["frontend"]);
+
+    let error =
+        remove_workspace_and_logs(&fx.registry(), PROJECT, "feat/login", false).unwrap_err();
+
+    assert!(matches!(error, Error::WorkspaceNotFound(_)), "{error}");
 }
 
 #[test]
@@ -1024,7 +1064,7 @@ fn a_refused_removal_keeps_the_logs() {
     let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
     fs::create_dir_all(&logs).unwrap();
 
-    remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap_err();
+    remove_workspace_and_logs(&fx.registry(), PROJECT, "feat/login", false).unwrap_err();
 
     assert!(logs.is_dir());
 }

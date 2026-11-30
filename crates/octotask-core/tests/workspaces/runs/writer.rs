@@ -13,7 +13,7 @@ use crate::up::{
     SLEEP_IN_BACKGROUND, Seen, WORKSPACE, checkout, run_to_the_end, set_env, set_setup,
     workspace_with_commands,
 };
-use crate::{PROJECT, head};
+use crate::{PROJECT, head, permissions_are_enforced};
 
 #[test]
 fn a_run_writes_what_each_repo_printed_and_how_it_ended() {
@@ -222,15 +222,4 @@ fn a_run_goes_on_being_written_after_a_failed_write() {
     for repo in &found.summary.repos {
         assert_eq!(repo.outcome, Some(Outcome::Stopped), "{}", repo.key);
     }
-}
-
-/// Whether this user is stopped by permissions at all: root is not.
-fn permissions_are_enforced() -> bool {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let locked = tmp.path().join("locked");
-    fs::create_dir(&locked).unwrap();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
-    let created = fs::File::create(locked.join("file")).is_ok();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-    !created
 }

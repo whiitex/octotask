@@ -21,6 +21,7 @@ For pull requests, see [Pull request review](pr-review.md).
 | `--location <location>` | With `branch` or `checkout`: the whole workspace lives on that [machine](locations.md), whatever the repositories and the project say. |
 | `--allow-stale-dev` | With `branch` or `checkout`: creates the workspace even if a [dev change](dev.md) no longer applies, leaving that file as it is in git. |
 | `octok rm <branch> [--force]` | Deletes the workspace. `--force` deletes it even when work would be lost. |
+| `octok rm --logs <branch>` | Deletes the [logs](logs.md) of its runs too, or only them when the workspace is already deleted. |
 
 ## Rules
 
@@ -51,9 +52,11 @@ For pull requests, see [Pull request review](pr-review.md).
 - **`rm` refuses to lose work,** listing what only the workspace holds: uncommitted or untracked changes, commits on no branch of the remote at the last fetch or push (detached HEAD included), an unreadable checkout, or files that are not a checkout.
   `--force` deletes it all anyway.
 - **`rm` does not check** files git ignores, such as `.env`, or the dev changes in the checkouts: it deletes them without a warning, and the next workspace gets the dev changes again.
-- **`rm` deletes** the folder, then the local branch of the workspace in each repository, the branch the checkout had if different, the branches saved for a pull request review, and the [logs](logs.md) of its runs.
+- **`rm` deletes** the folder, then the local branch of the workspace in each repository, the branch the checkout had if different, and the branches saved for a pull request review.
   It forgets the location and run commands of the workspace in the project file, and cleans the caches of a workspace whose folder was deleted by hand.
 - **`rm` keeps** a branch checked out in another workspace, the branches of the remotes, the base branches, the cache and the repository.
+- **`rm` keeps the [logs](logs.md)** of the runs of the workspace, unless `--logs` is given.
+  `octok rm --logs <branch>` on a workspace already deleted deletes the logs it left.
 - **`--json`** prints the project, the workspace, its path and, per repository, its checkout path and outcome: see [JSON output](../agents/json-output.md).
 
 | Exit code | When |

@@ -129,6 +129,27 @@ fn an_unknown_run_is_named() {
 }
 
 #[test]
+fn an_unusable_log_path_names_the_repo_the_path_and_the_reason() {
+    let error = Error::InvalidLogPath {
+        repo: "backend".to_string(),
+        path: "/var/log".to_string(),
+        reason: "must be relative to the checkout",
+    };
+
+    assert_eq!(error.kind(), ErrorKind::Usage);
+    assert_eq!(
+        serde_json::to_value(&error).unwrap(),
+        json!({
+            "code": "invalid_log_path",
+            "message": "invalid log path `/var/log` of repo `backend`: must be relative to the checkout",
+            "repo": "backend",
+            "path": "/var/log",
+            "reason": "must be relative to the checkout",
+        })
+    );
+}
+
+#[test]
 fn every_class_of_failure_has_its_errors() {
     let text = |value: &str| value.to_string();
     let classified = [

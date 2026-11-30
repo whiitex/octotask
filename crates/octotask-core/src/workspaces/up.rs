@@ -1,18 +1,23 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, PipeReader};
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
+use super::log_files::LogFiles;
 use super::runs::{Outcome, RepoStart, RunLog};
 use super::workspace::{Member, chosen_keys, members_of_existing, only_chosen};
-use crate::adapters::{Commands, Lifeline, Supervised, supervise};
+use crate::adapters::{Commands, Lifeline, Supervised, require_rsync, supervise};
 use crate::{Error, Home, Project, Result};
+
+/// How often the log files of a running repo are copied.
+const COPY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// What the commands of a workspace do while `Running::wait` follows them.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -59,12 +64,35 @@ struct Service {
     repo: String,
     /// `None` once the commands were asked to stop, or have ended.
     lifeline: Option<Lifeline>,
+    /// How the commands ended, decided then and reported after the last copy of the log files.
+    end: Option<(ExitStatus, Outcome)>,
 }
 
 enum Message {
-    Output { service: usize, line: String },
-    Exited { service: usize, status: ExitStatus },
+    Output {
+        service: usize,
+        line: String,
+    },
+    /// The commands ended.
+    Ended {
+        service: usize,
+        status: ExitStatus,
+    },
+    /// The last copy of the log files after `Ended` is done.
+    Exited {
+        service: usize,
+    },
+    Warning {
+        message: String,
+    },
     Stop,
+}
+
+/// Copies the log files of a repo every few seconds, from a thread of its own.
+struct Copier {
+    /// Dropped when the commands have ended, for the last copy.
+    running: Sender<()>,
+    thread: JoinHandle<()>,
 }
 
 /// Starts the repos of the workspace in their checkouts, each with its `run` command
@@ -77,15 +105,20 @@ pub fn start_workspace(
     repos: &[&str],
 ) -> Result<Running> {
     let to_run = repos_to_run(home, project, workspace, repos)?;
+    let log_files = start_log_files(&to_run)?;
     let log = RunLog::create(home, &project.name, workspace, &repo_starts(&to_run)?)?;
     let (sender, messages) = mpsc::channel();
     let mut services = Vec::new();
-    for (member, commands) in &to_run {
+    for ((member, commands), log_files) in to_run.iter().zip(log_files) {
         let supervised = supervise(&member.location, &member.worktree, commands)?;
-        let lifeline = follow(services.len(), supervised, sender.clone());
+        let copier = log_files.map(|files| {
+            Copier::start(member.key, files, log.files_dir(member.key), sender.clone())
+        });
+        let lifeline = follow(services.len(), supervised, copier, sender.clone());
         services.push(Service {
             repo: member.key.to_string(),
             lifeline: Some(lifeline),
+            end: None,
         });
     }
     Ok(Running {
@@ -141,18 +174,23 @@ impl Running {
                     });
                     self.record(&mut on_event, |log| log.output(service, &line));
                 }
-                Message::Exited { service, status } => {
-                    running -= 1;
+                Message::Ended { service, status } => {
                     all_succeeded &= status.success();
-                    self.services[service].lifeline = None;
                     let outcome = Outcome::of(status, stopping);
+                    self.services[service].lifeline = None;
+                    self.services[service].end = Some((status, outcome));
+                    self.record(&mut on_event, |log| log.exited(service, status, outcome));
+                }
+                Message::Exited { service } => {
+                    running -= 1;
+                    let (status, outcome) = self.services[service].end.expect("ended before");
                     on_event(UpEvent::Exited {
                         repo: &self.services[service].repo,
                         status,
                         outcome,
                     });
-                    self.record(&mut on_event, |log| log.exited(service, status, outcome));
                 }
+                Message::Warning { message } => on_event(UpEvent::Warning { message: &message }),
                 Message::Stop => {
                     stopping = true;
                     for service in &mut self.services {
@@ -233,14 +271,71 @@ fn repo_starts<'a>(to_run: &'a [(Member, Commands)]) -> Result<Vec<RepoStart<'a>
                 location: member.location.to_string(),
                 branch: git.current_branch()?,
                 head: git.full_hash("HEAD")?,
+                logs: &member.repo.logs,
             })
         })
         .collect()
 }
 
-/// Reports the output and the end of the commands of a repo, from a thread of its own.
-/// Returns what stops them when dropped.
-fn follow(service: usize, supervised: Supervised, sender: Sender<Message>) -> Lifeline {
+/// Marks the start of the logs of each repo that has log paths, once `rsync` is there to copy them.
+fn start_log_files(to_run: &[(Member, Commands)]) -> Result<Vec<Option<LogFiles>>> {
+    if to_run
+        .iter()
+        .any(|(member, _)| !member.repo.logs.is_empty())
+    {
+        require_rsync()?;
+    }
+    to_run
+        .iter()
+        .map(|(member, _)| {
+            if member.repo.logs.is_empty() {
+                return Ok(None);
+            }
+            LogFiles::start(&member.location, &member.worktree, &member.repo.logs).map(Some)
+        })
+        .collect()
+}
+
+impl Copier {
+    /// Reports only the first failed copy of the repo `key`: every later round still tries.
+    fn start(key: &str, files: LogFiles, to: PathBuf, sender: Sender<Message>) -> Self {
+        let (running, ended) = mpsc::channel();
+        let key = key.to_string();
+        let thread = thread::spawn(move || {
+            let mut warned = false;
+            loop {
+                let last = ended.recv_timeout(COPY_INTERVAL) != Err(RecvTimeoutError::Timeout);
+                if let Err(error) = files.copy(&to)
+                    && !warned
+                {
+                    warned = true;
+                    let message = format!("cannot copy the logs of `{key}`: {error}");
+                    let _ = sender.send(Message::Warning { message });
+                }
+                if last {
+                    break;
+                }
+            }
+        });
+        Self { running, thread }
+    }
+
+    /// Makes the last copy and waits for it.
+    fn finish(self) {
+        drop(self.running);
+        // A copier that panicked has nothing left to copy.
+        let _ = self.thread.join();
+    }
+}
+
+/// Reports the output and the end of the commands of a repo, from a thread of its own,
+/// the end only after the last copy of its log files. Returns what stops them when dropped.
+fn follow(
+    service: usize,
+    supervised: Supervised,
+    copier: Option<Copier>,
+    sender: Sender<Message>,
+) -> Lifeline {
     let Supervised {
         lifeline,
         output,
@@ -253,7 +348,11 @@ fn follow(service: usize, supervised: Supervised, sender: Sender<Message>) -> Li
             let _ = sender.send(Message::Output { service, line });
         });
         let status = process.wait().expect("the command is waited for once");
-        let _ = sender.send(Message::Exited { service, status });
+        let _ = sender.send(Message::Ended { service, status });
+        if let Some(copier) = copier {
+            copier.finish();
+        }
+        let _ = sender.send(Message::Exited { service });
     });
     lifeline
 }

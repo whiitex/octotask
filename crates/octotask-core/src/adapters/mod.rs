@@ -4,6 +4,7 @@ mod editor;
 mod files;
 mod gh;
 mod git;
+mod rsync;
 mod shell;
 mod ssh;
 mod ssh_config;
@@ -13,6 +14,9 @@ pub use editor::Editor;
 pub(crate) use files::Files;
 pub use gh::{Gh, PullRequest};
 pub use git::{Commit, Git, OriginBranches, origin_ref};
-pub(crate) use shell::{Commands, Lifeline, Supervised, run_script, supervise};
+pub use rsync::{copy_files, require_rsync};
+pub(crate) use shell::{
+    Commands, Lifeline, Supervised, run_script, run_script_unattended, supervise,
+};
 pub use ssh::{Ssh, SshSettings, resolve_location};
 pub use ssh_config::ssh_config_hosts;

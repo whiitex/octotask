@@ -165,3 +165,18 @@ fn a_workspace_without_runs_has_none() {
         assert_eq!((workspace.as_str(), of.as_deref()), (WORKSPACE, repo));
     }
 }
+
+#[test]
+fn a_run_written_before_the_log_paths_still_reads() {
+    let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
+    one_run(&fx);
+    let dir = last_run(&fx);
+    let mut summary = run_json(&dir);
+    summary["repos"][0].as_object_mut().unwrap().remove("logs");
+    fs::write(dir.join("run.json"), summary.to_string()).unwrap();
+
+    let run = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
+
+    assert!(run.summary.repos[0].logs.is_empty());
+    assert_eq!(run.files_dir("api"), dir.join("repos/api/files"));
+}

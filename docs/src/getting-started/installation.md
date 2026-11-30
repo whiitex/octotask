@@ -10,6 +10,7 @@ What `octok` needs on your machine, how to install it from a release or from sou
 | `git` 2.37 or newer | Everything, also on the other machine of a [location](../concepts.md#location). |
 | `ssh` | Only for repositories on another machine: see [Locations and SSH](../commands/locations.md). |
 | `gh`, signed in with `gh auth login` | Only for `octok pr review`. |
+| `rsync` | Only for a repository with [log files](../commands/logs.md#rules): on this machine, and with `find` on the other machine of a repository that lives elsewhere. |
 | [Rust](https://rustup.rs) 1.89 or newer | Only to build from source. |
 
 ## From a release

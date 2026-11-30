@@ -51,6 +51,7 @@ workspaces:
 
 Requires macOS or Linux and `git` 2.37 or newer.
 `gh`, signed in, is needed only for `octok pr review`, `ssh` only for repositories on another machine, and one of `code`, `cursor`, `windsurf` or `codium` only for `octok open`.
+Repositories with log files need `rsync` on this machine, and `find` on the machine of each such repository, with `rsync` too when it lives elsewhere.
 
 From a release, for example on Apple silicon:
 
@@ -107,6 +108,7 @@ See [Reviewing a pull request](https://whiitex.github.io/octotask/guides/review-
 $ octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
 $ octok repo set backend --run 'uv run main.py' --env PORT=9005
 $ octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ repos.backend.env.PORT }}'
+$ octok repo set backend --log logs
 $ octok up
 $ octok logs
 ```
@@ -114,6 +116,8 @@ $ octok logs
 Every repository with a run command starts in its checkout, after its setup command the first time, the output is shown together with the name in front, and `Ctrl-C` stops them all.
 A value shared between repositories, such as the port of the backend, is written once and read by the others, and a workspace can override it to run beside another one.
 Each run is saved in `~/.octotask/logs`, on this machine: `octok logs` shows how each repository ended, and `octok logs <repo>` prints what it printed.
+`octok rm` keeps the logs of a workspace, and `octok rm --logs` deletes them too.
+The files a repository writes under its log paths, such as `logs`, are copied into the run too, and `--json` documents of a repository list those paths as `logs`.
 See [Running](https://whiitex.github.io/octotask/commands/up.html) and [Logs](https://whiitex.github.io/octotask/commands/logs.html).
 
 ### Opening the editors

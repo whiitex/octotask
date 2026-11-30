@@ -42,7 +42,7 @@ The same with and without `--json`.
 | 4 | Refused, because it would lose work that exists nowhere else. | Commit and push, or ask the user. Never add `--force` on your own. |
 | 5 | Refused, because it conflicts with what exists: already there, in use, or no longer applies. | Read `error.code`. |
 | 6 | At least one repository failed, in a command that goes through them one by one. The document is the normal one, with an `error` in each failed entry. | Read `repos`. |
-| 7 | Another machine or a program cannot be reached: `ssh` failed, or `git`, `gh`, `ssh`, `sh` or another program `octok` runs is not installed. | Ask the user. |
+| 7 | Another machine or a program cannot be reached: `ssh` failed, or `git`, `gh`, `ssh`, `sh`, `rsync` or another program `octok` runs is not installed. | Ask the user. |
 | 130 | `octok up` was stopped with Ctrl-C or a signal. | |
 
 - Exit 6 has no top-level `error`, even when every repository failed, whatever their errors are.
@@ -66,6 +66,7 @@ The same with and without `--json`.
 | `invalid_name` | 2 | `kind`, `value`, `reason` |
 | `invalid_location` | 2 | `value`, `reason` |
 | `invalid_env` | 2 | `repo`, `name`, `reason` |
+| `invalid_log_path` | 2 | `repo`, `path`, `reason` |
 | `env_cycle` | 2 | `chain` |
 | `invalid_url` | 2 | `url` |
 | `no_repo_key` | 2 | `url` |
@@ -215,18 +216,19 @@ The same with and without `--json`.
 ### `octok repo add`, `octok repo set`
 
 ```json
-{"schema":1,"project":"shop","repo":{"key":"shop-backend","alias":"backend","url":"git@github.com:acme/shop-backend.git","base":"staging","location":"local"}}
+{"schema":1,"project":"shop","repo":{"key":"shop-backend","alias":"backend","url":"git@github.com:acme/shop-backend.git","base":"staging","location":"local","logs":["logs"]}}
 ```
 
 - `alias` is `null` for a repository without one.
 - `base` is the base branch in effect: the one of the repository, else the one of the project.
+- `logs` lists the paths of the [log files](../commands/logs.md#rules) of the repository, `[]` when it has none.
 - `octok repo set --branch <branch>` adds `workspace`, the workspace whose settings changed.
 - The run and setup commands are not in the document, so a change to them does not show.
 
 ### `octok repo ls`
 
 ```json
-{"schema":1,"project":"shop","repos":[{"key":"shop-backend","alias":"backend","url":"git@github.com:acme/shop-backend.git","base":"staging","location":"local"}]}
+{"schema":1,"project":"shop","repos":[{"key":"shop-backend","alias":"backend","url":"git@github.com:acme/shop-backend.git","base":"staging","location":"local","logs":["logs"]}]}
 ```
 
 ### `octok dev save`, `octok dev show`
@@ -254,7 +256,7 @@ One document per line, until every repository has ended.
 | `started` | The first line. `repos` are the keys of the repositories that were started, and `logs` is the [run folder](../commands/logs.md). |
 | `output` | One line that the repository printed, on stdout or stderr. A `line` that starts with `$ ` is a command that `octok` runs. |
 | `exited` | The commands of the repository ended. |
-| `warning` | Something about the logs failed: `message` says what. The commands go on. |
+| `warning` | A write to the run folder, or a copy of the log files of a repository, failed: `message` says what. The commands go on. |
 
 - **`code`** of `exited` is the exit code of the command; a command a signal ended has 128 plus the signal number, 143 after a stop.
 - **`signal`** is `null`, except when the shell running the commands was killed itself: `code` is then `null`, and `signal` is 9 for commands still running 10 seconds after a stop.
@@ -267,7 +269,7 @@ One document per line, until every repository has ended.
 One document, the summary of the run: it names the logs and never holds them.
 
 ```json
-{"schema":1,"run":"20261129-153012","project":"shop","workspace":"feat-login","started":"2026-11-29T15:30:12+01:00","stopped":null,"ended":"2026-11-29T15:30:14+01:00","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/login","head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","ended":"2026-11-29T15:30:14+01:00","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/terminal.log"}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
+{"schema":1,"run":"20261129-153012","project":"shop","workspace":"feat-login","started":"2026-11-29T15:30:12+01:00","stopped":null,"ended":"2026-11-29T15:30:14+01:00","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/login","head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":["logs"],"ended":"2026-11-29T15:30:14+01:00","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/terminal.log","files":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/files"}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
 ```
 
 | Field | Meaning |
@@ -282,7 +284,9 @@ One document, the summary of the run: it names the logs and never holds them.
 | `repos[].branch` | The branch at the start, `null` on a detached HEAD. |
 | `repos[].head` | The full hash of `HEAD` of the checkout when the run started. |
 | `repos[].ended`, `outcome`, `code`, `signal` | How the repository ended, as in `exited` of [`octok up`](#octok-up); all `null` until it ends. |
+| `repos[].logs` | The paths of the [log files](../commands/logs.md#rules) of the repository when the run started. |
 | `repos[].terminal` | The file of what the repository printed: the document never holds a log. |
+| `repos[].files` | The folder of the copies of its log files, `null` when `logs` is empty. It exists once a file was copied. |
 
 - **`workspace_not_found`** (3): the workspace has no run and does not exist.
 - **`no_runs`** (3): the workspace has no run, or none that started `repo`, which is then not `null`.

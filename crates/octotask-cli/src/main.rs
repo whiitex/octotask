@@ -16,8 +16,9 @@ use octotask_core::{
     RepoChanges, Result, Ssh, Stopper, WorkspaceRepoChanges, check_remote_branch,
     checkout_workspace, create_workspace, dev_changes, fetch_repos, find_run, locate_workspace,
     open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
-    resolve_location, review_workspace, save_dev_changes, set_project_location, start_workspace,
-    status, unregister_repo, update_repo, update_workspace_repo, workspace_name,
+    remove_workspace_and_logs, resolve_location, review_workspace, save_dev_changes,
+    set_project_location, start_workspace, status, unregister_repo, update_repo,
+    update_workspace_repo, workspace_name,
 };
 use serde_json::json;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -85,6 +86,9 @@ enum Command {
         /// Also discard uncommitted changes and unpushed commits
         #[arg(long)]
         force: bool,
+        /// Also delete the logs of its runs, which stay otherwise
+        #[arg(long)]
+        logs: bool,
         /// Branch of the workspace
         branch: String,
     },
@@ -330,7 +334,8 @@ enum RepoCommand {
     },
     /// List the project's repos
     Ls,
-    /// Change the alias, the base branch, the url, the location or the commands of a repo
+    /// Change the alias, the base branch, the url, the location, the commands, the env values or
+    /// the log paths of a repo
     Set {
         /// Key or alias of the repo
         repo: String,
@@ -406,13 +411,20 @@ struct RepoSetArgs {
     /// Remove an env value: can be repeated
     #[arg(long, value_name = "NAME")]
     no_env: Vec<String>,
+    /// File or folder the code of the repo writes its logs to, relative to the checkout: octok up
+    /// copies what changes there. Can be repeated
+    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
+    log: Vec<String>,
+    /// Stop copying a log path: can be repeated
+    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
+    no_log: Vec<String>,
     /// Change the run command and the env values in the workspace of this branch only
     #[arg(
         long,
         requires = "workspace_change",
         conflicts_with_all = [
             "alias", "no_alias", "base", "no_base", "url", "location", "no_location", "setup",
-            "no_setup",
+            "no_setup", "log", "no_log",
         ]
     )]
     branch: Option<String>,
@@ -420,11 +432,12 @@ struct RepoSetArgs {
 
 impl RepoSetArgs {
     /// `location` is `--location` once resolved.
-    /// `env` is [`Self::env_changes`].
+    /// `env` is [`Self::env_changes`], `logs` is [`Self::log_changes`].
     fn changes<'a>(
         &'a self,
         location: Option<&'a Location>,
         env: &'a [(&'a str, Option<&'a str>)],
+        logs: &'a [(&'a str, bool)],
     ) -> RepoChanges<'a> {
         RepoChanges {
             alias: optional_change(self.alias.as_deref(), self.no_alias),
@@ -434,6 +447,7 @@ impl RepoSetArgs {
             setup: optional_change(self.setup.as_deref(), self.no_setup),
             run: optional_change(self.run.as_deref(), self.no_run),
             env,
+            logs,
         }
     }
 
@@ -445,6 +459,13 @@ impl RepoSetArgs {
             .map(|(name, value)| (name.as_str(), Some(value.as_str())));
         let removed = self.no_env.iter().map(|name| (name.as_str(), None));
         set.chain(removed).collect()
+    }
+
+    /// `--log` and `--no-log`, as the core takes them: `true` adds a path.
+    fn log_changes(&self) -> Vec<(&str, bool)> {
+        let added = self.log.iter().map(|path| (path.as_str(), true));
+        let removed = self.no_log.iter().map(|path| (path.as_str(), false));
+        added.chain(removed).collect()
     }
 }
 
@@ -545,9 +566,18 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             };
             open(&registry, &resolve_project()?, &workspace, out)?
         }
-        Command::Rm { force, branch } => {
+        Command::Rm {
+            force,
+            logs,
+            branch,
+        } => {
             let project_name = resolve_project()?;
-            let name = remove_workspace(&registry, &project_name, &branch, force)?;
+            let remove = if logs {
+                remove_workspace_and_logs
+            } else {
+                remove_workspace
+            };
+            let name = remove(&registry, &project_name, &branch, force)?;
             let document = json!({"project": project_name, "removed": name});
             out.result(&document, |_| {
                 println!("removed workspace `{name}` from {project_name}");
@@ -748,7 +778,11 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
                 registry,
                 project_name,
                 &repo,
-                &changes.changes(location.as_ref(), &changes.env_changes()),
+                &changes.changes(
+                    location.as_ref(),
+                    &changes.env_changes(),
+                    &changes.log_changes(),
+                ),
                 confirm_missing_base(out),
             )?;
             let project = registry.load_project(project_name)?;

@@ -23,6 +23,7 @@ const LOCK_FILE: &str = "run.lock";
 const SUMMARY_FILE: &str = "run.json";
 const TIMELINE_FILE: &str = "timeline.log";
 const TERMINAL_FILE: &str = "terminal.log";
+const FILES_DIR: &str = "files";
 
 /// How the commands of a repo ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +78,9 @@ pub struct RepoRun {
     pub branch: Option<String>,
     /// The full hash of `HEAD` at the start.
     pub head: String,
+    /// The log paths of the repo, whose changed files are copied to `files_dir`.
+    #[serde(default)]
+    pub logs: Vec<String>,
     pub ended: Option<String>,
     pub outcome: Option<Outcome>,
     pub code: Option<i32>,
@@ -165,5 +169,13 @@ fn is_live(dir: &Path) -> Result<bool> {
 }
 
 fn terminal_path(dir: &Path, key: &str) -> PathBuf {
-    dir.join("repos").join(key).join(TERMINAL_FILE)
+    repo_dir(dir, key).join(TERMINAL_FILE)
+}
+
+fn files_path(dir: &Path, key: &str) -> PathBuf {
+    repo_dir(dir, key).join(FILES_DIR)
+}
+
+fn repo_dir(dir: &Path, key: &str) -> PathBuf {
+    dir.join("repos").join(key)
 }

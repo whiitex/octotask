@@ -29,13 +29,14 @@ A `<repo>` is a key or an alias.
 | `--setup <command>`, `--no-setup` | Sets or removes the command that prepares a checkout. See [Running](up.md). |
 | `--run <command>`, `--no-run` | Sets or removes the command that starts the repository. |
 | `--env <name>=<value>`, `--no-env <name>` | Sets or removes an env value of the setup and run commands. Both can be repeated. |
+| `--log <path>`, `--no-log <path>` | Adds or removes a file or folder of [log files](logs.md#rules) that `octok up` copies, relative to the checkout. Both can be repeated. |
 | `--branch <branch>` | With `--run`, `--no-run`, `--env` and `--no-env` only: changes them in the workspace of that branch alone. |
 
 ## Rules
 
 - **Order:** every command lists and handles the repositories in the order they were added.
 - **`repo ls`** shows the key, the alias in parentheses, the base branch in effect and the URL, plus a location column (`local` or a [location](locations.md)) when some repository lives elsewhere.
-  `--json` gives the key, alias, URL, base branch and location.
+  `--json` gives the key, alias, URL, base branch, location and log paths.
 - **URL:** anything `git clone` takes: `https://`, `http://`, `ssh://`, `git://`, `file://`, the scp-like `git@github.com:acme/shop-backend.git`, or an absolute path.
   `octok` runs your own `git`, with your credentials and configuration.
   On another machine, that machine's `git` clones with its own access, and a path is a path there.
@@ -58,6 +59,9 @@ A `<repo>` is a key or an alias.
   The branches listed are the default of the remote, the staging branch (`staging`, `stage`, `stg`, `develop`, `development`, `dev`, `next`, `integration`, `preprod`, `pre-prod`) and the 5 other most recent ones.
   An unusable answer is asked again, and nothing is asked with every option, `--json`, or no terminal.
 - **`set`** needs one option at least, and refuses an option with its own `--no-` form, or the same env name set and removed.
+  A log path follows the rules of [allowed values](../reference/configuration.md#allowed-values), and one both added and removed is refused.
+  A trailing `/` is dropped, so `--log logs/` saves `logs`, and `logs/` and `logs` are one path.
+  Adding a log path twice keeps it once, and removing one that is not there is not an error.
   It prints ``updated `<repo>` in <project>`` with the new alias, or ``updated `<repo>` in workspace `<workspace>` of <project>`` with `--branch`.
   A change of base, URL or location fetches the clone first, and if that fails nothing changes.
 - **Moving** deletes the clone on the old machine, with its saved [dev changes](dev.md), and clones it again on the new one.
@@ -67,7 +71,7 @@ A `<repo>` is a key or an alias.
 
 | Exit code | When |
 |---|---|
-| 2 | An invalid URL, a URL that gives no key, or an option with its `--no-` form. |
+| 2 | An invalid URL, a URL that gives no key, an invalid log path, or an option with its `--no-` form. |
 | 3 | A `<repo>` that is not registered, or a base branch the remote lacks. |
 | 5 | A key or an alias already used, or `set --location` or `rm` while a workspace has a checkout. |
 
@@ -179,6 +183,10 @@ $ octok repo set agent --no-base --no-alias
 updated `shop-agent` in shop
 $ octok repo set shop-agent --base develop
 error: repo `shop-agent` has no branch `develop` on its remote
+$ octok repo set shop-agent --log ../logs
+error: invalid log path `../logs` of repo `shop-agent`: must not contain `..`
+$ octok repo set shop-agent --log logs/ --no-log logs
+error: invalid log path `logs` of repo `shop-agent`: is both added and removed
 ```
 
 ## Example: unregister a repository

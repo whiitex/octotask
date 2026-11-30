@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
@@ -285,6 +286,21 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
+/// A `PATH` with only these programs, linked one by one: a folder of the real `PATH` would bring `rsync` too.
+fn path_with_only(env: &Env, programs: &[&str]) -> PathBuf {
+    let bin = env.machine_file("only these programs");
+    fs::create_dir_all(&bin).unwrap();
+    for program in programs {
+        let found = Command::new("sh")
+            .args(["-c", "command -v \"$1\"", "sh", program])
+            .output()
+            .unwrap();
+        let found = String::from_utf8(found.stdout).unwrap();
+        symlink(found.trim_end(), bin.join(program)).unwrap();
+    }
+    bin
+}
+
 /// Links the fake program `program` of the core fixtures into `bin`.
 fn install(bin: &Path, program: &str) {
     install_as(bin, program, program);
@@ -375,8 +391,8 @@ fn registered_repos_are_persisted_in_project_file() {
     assert_eq!(
         ls["repos"],
         serde_json::json!([
-            {"key": "frontend", "alias": null, "url": env.remote_url("frontend"), "base": "develop", "location": "local"},
-            {"key": "agent", "alias": null, "url": env.remote_url("financial-agent"), "base": "main", "location": "local"},
+            {"key": "frontend", "alias": null, "url": env.remote_url("frontend"), "base": "develop", "location": "local", "logs": []},
+            {"key": "agent", "alias": null, "url": env.remote_url("financial-agent"), "base": "main", "location": "local", "logs": []},
         ])
     );
 }
@@ -567,7 +583,7 @@ fn repo_rm_removes_from_file() {
     assert_eq!(
         env.json(&["repo", "ls", "--json"])["repos"],
         serde_json::json!([
-            {"key": "backend", "alias": null, "url": env.remote_url("backend"), "base": "main", "location": "local"},
+            {"key": "backend", "alias": null, "url": env.remote_url("backend"), "base": "main", "location": "local", "logs": []},
         ])
     );
     let after_rm = env.read("projects/deeptree.yaml");
@@ -627,7 +643,7 @@ fn repo_add_with_name_accepts_url_whose_last_segment_is_not_a_valid_key() {
     assert_eq!(
         env.json(&["repo", "ls", "--json"])["repos"],
         serde_json::json!([
-            {"key": "dotgithub", "alias": null, "url": env.remote_url(".github"), "base": "main", "location": "local"},
+            {"key": "dotgithub", "alias": null, "url": env.remote_url(".github"), "base": "main", "location": "local", "logs": []},
         ])
     );
 }
@@ -2227,6 +2243,165 @@ impl Sleeping {
     }
 }
 
+/// `octok up` of the repo `frontend` with the log path `logs`, whose copies wait for the test:
+/// the `n`th copy writes a line to `copies.log`, then waits for the file `go-<n>`.
+/// The `rsync` that a local copy starts as its other end, `--server`, does not wait.
+struct SlowCopies {
+    env: Env,
+    dir: TempDir,
+}
+
+impl SlowCopies {
+    fn new(run: &str) -> Self {
+        let env = Env::with_repos(&["frontend"]);
+        env.octok(&["repo", "set", "frontend", "--run", run, "--log", "logs"])
+            .assert()
+            .success();
+        env.octok(&["branch", "feat/login"]).assert().success();
+        let slow = Self {
+            env,
+            dir: TempDir::new().unwrap(),
+        };
+        slow.install_rsync();
+        slow
+    }
+
+    fn install_rsync(&self) {
+        let real = Command::new("sh")
+            .args(["-c", "command -v rsync"])
+            .output()
+            .unwrap();
+        let real = String::from_utf8(real.stdout).unwrap();
+        let dir = self.dir.path().display();
+        let script = format!(
+            "#!/bin/sh\ncase $1 in --version | --server) exec '{real}' \"$@\" ;; esac\n\
+             echo copy >> '{dir}/copies.log'\nn=$(wc -l < '{dir}/copies.log')\n\
+             until [ -e \"{dir}/go-$((n))\" ]; do sleep 0.1; done\nexec '{real}' \"$@\"\n",
+            real = real.trim_end(),
+        );
+        let fake = self.dir.path().join("bin/rsync");
+        fs::create_dir_all(fake.parent().unwrap()).unwrap();
+        fs::write(&fake, script).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Starts `octok <args>` in a process group of its own, as a shell does, with its output in files.
+    fn start(&self, args: &[&str]) -> Child {
+        let mut path = OsString::from(self.dir.path().join("bin"));
+        path.push(":");
+        path.push(env::var_os("PATH").unwrap_or_default());
+        self.env
+            .octok(args)
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(fs::File::create(self.dir.path().join("stdout")).unwrap())
+            .stderr(fs::File::create(self.dir.path().join("stderr")).unwrap())
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    }
+
+    fn wait_for_copy(&self, n: usize) {
+        self.wait_until(|| self.read("copies.log").lines().count() >= n, "copy");
+    }
+
+    fn wait_for_stopping(&self) {
+        self.wait_until(|| self.read("stderr").contains("stopping..."), "stopping");
+    }
+
+    fn let_copy_end(&self, n: usize) {
+        fs::write(self.dir.path().join(format!("go-{n}")), "").unwrap();
+    }
+
+    /// Waits for `octok` to end, killing its group if it does not within the limit of `wait_until`.
+    fn finish(&self, octok: &mut Child) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while octok.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                signal_group(octok, "-KILL");
+                panic!("octok did not end: {}", self.read("stderr"));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.dir.path().join(name)).unwrap_or_default()
+    }
+
+    fn wait_until(&self, done: impl Fn() -> bool, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(
+                Instant::now() < deadline,
+                "no {what}: {}",
+                self.read("stderr")
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Sends `signal` to every process of the group `octok`, as a terminal does at Ctrl-C.
+fn signal_group(octok: &Child, signal: &str) {
+    let group = format!("-{}", octok.id());
+    let sent = Command::new("kill")
+        .args([signal, "--", &group])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+}
+
+#[test]
+fn ctrl_c_during_a_copy_of_the_log_files_does_not_cut_it() {
+    let slow = SlowCopies::new("mkdir -p logs && echo call > logs/a.log && sleep 300");
+    let mut octok = slow.start(&["up", "--branch", "feat/login"]);
+
+    slow.wait_for_copy(1);
+    signal_group(&octok, "-INT");
+    slow.wait_for_stopping();
+    slow.let_copy_end(1);
+    slow.wait_for_copy(2);
+    signal_group(&octok, "-INT");
+    slow.let_copy_end(2);
+    slow.finish(&mut octok);
+
+    let stderr = slow.read("stderr");
+    assert!(!stderr.contains("warning"), "{stderr}");
+    let copied = last_run_dir(&slow.env).join("repos/frontend/files/logs/a.log");
+    assert_eq!(fs::read_to_string(copied).unwrap(), "call\n");
+}
+
+#[test]
+fn a_stop_during_the_last_copy_keeps_how_the_repo_ended() {
+    let slow = SlowCopies::new("mkdir -p logs && echo call > logs/a.log; exit 3");
+    let mut octok = slow.start(&["up", "--branch", "feat/login", "--json"]);
+    slow.wait_for_copy(1);
+
+    let pid = octok.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    slow.wait_for_stopping();
+    slow.let_copy_end(1);
+    slow.finish(&mut octok);
+
+    let stdout = slow.read("stdout");
+    let exited = stdout
+        .lines()
+        .find(|line| line.contains(r#""event":"exited""#))
+        .unwrap_or_else(|| panic!("no exited event: {stdout}"));
+    let exited: serde_json::Value = serde_json::from_str(exited).unwrap();
+    assert_eq!(exited["outcome"], "failed", "{exited}");
+    assert_eq!(exited["code"], 3);
+    let logs = slow.env.json(&["--json", "logs", "--branch", "feat/login"]);
+    assert_eq!(logs["repos"][0]["outcome"], "failed");
+}
+
 #[test]
 fn repo_set_changes_the_setup_and_run_commands() {
     let env = Env::with_repos(&["frontend"]);
@@ -2460,6 +2635,122 @@ fn repo_set_json_never_shows_env_values() {
         assert_eq!(code, Some(0), "{document}");
         assert!(!document.to_string().contains("s3cr3t"), "{document}");
     }
+}
+
+#[test]
+fn repo_set_adds_and_removes_log_paths() {
+    let env = Env::with_repos(&["agent"]);
+
+    env.octok(&["repo", "set", "agent", "--log", "logs"])
+        .assert()
+        .success()
+        .stdout("updated `agent` in deeptree\n");
+    let document = env.json(&["repo", "set", "agent", "--log", "./server.log", "--json"]);
+    assert_eq!(
+        document["repo"]["logs"],
+        serde_json::json!(["logs", "./server.log"])
+    );
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(
+        yaml.contains("logs:\n") && yaml.contains("- logs\n") && yaml.contains("- ./server.log\n"),
+        "{yaml}"
+    );
+
+    env.octok(&[
+        "repo",
+        "set",
+        "agent",
+        "--no-log",
+        "logs",
+        "--no-log",
+        "./server.log",
+    ])
+    .assert()
+    .success();
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+    assert_eq!(
+        env.json(&["repo", "ls", "--json"])["repos"][0]["logs"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn repo_set_reads_a_log_path_with_a_trailing_slash_as_the_same_path() {
+    let env = Env::with_repos(&["agent"]);
+
+    env.octok(&["repo", "set", "agent", "--log", "logs/"])
+        .assert()
+        .success();
+    env.octok(&["repo", "set", "agent", "--log", "logs"])
+        .assert()
+        .success();
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(yaml.contains("logs:\n    - logs\n"), "{yaml}");
+    assert_eq!(yaml.matches("- logs").count(), 1, "{yaml}");
+
+    env.octok(&["repo", "set", "agent", "--log", "logs/", "--no-log", "logs"])
+        .assert()
+        .code(2)
+        .stderr("error: invalid log path `logs` of repo `agent`: is both added and removed\n");
+    env.octok(&["repo", "set", "agent", "--no-log", "logs/"])
+        .assert()
+        .success();
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+}
+
+#[test]
+fn repo_set_accepts_a_log_path_that_starts_with_a_hyphen() {
+    let env = Env::with_repos(&["agent"]);
+
+    let document = env.json(&["repo", "set", "agent", "--log", "-odd", "--json"]);
+    assert_eq!(document["repo"]["logs"], serde_json::json!(["-odd"]));
+
+    env.octok(&["repo", "set", "agent", "--no-log", "-odd"])
+        .assert()
+        .success();
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+}
+
+#[test]
+fn repo_set_refuses_an_unusable_log_path() {
+    let env = Env::with_repos(&["agent"]);
+
+    env.octok(&["repo", "set", "agent", "--log", "/var/log"])
+        .assert()
+        .code(2)
+        .stderr("error: invalid log path `/var/log` of repo `agent`: must be relative to the checkout\n");
+    env.octok(&["repo", "set", "agent", "--log", "/var/log/"])
+        .assert()
+        .code(2)
+        .stderr("error: invalid log path `/var/log/` of repo `agent`: must be relative to the checkout\n");
+    env.octok(&["repo", "set", "agent", "--log", "logs", "--no-log", "logs"])
+        .assert()
+        .code(2)
+        .stderr("error: invalid log path `logs` of repo `agent`: is both added and removed\n");
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
+}
+
+#[test]
+fn repo_set_log_cannot_be_for_one_branch() {
+    let env = Env::with_repos(&["agent"]);
+
+    for flag in ["--log", "--no-log"] {
+        env.octok(&[
+            "repo",
+            "set",
+            "agent",
+            flag,
+            "logs",
+            "--branch",
+            "feat/login",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "cannot be used with '--branch <BRANCH>'",
+        ));
+    }
+    assert!(!env.read("projects/deeptree.yaml").contains("logs"));
 }
 
 #[test]
@@ -2802,6 +3093,142 @@ fn up_runs_the_commands_of_a_repo_on_the_other_machine_in_its_checkout() {
     assert!(ssh_log.contains("ServerAliveInterval=5"), "{ssh_log}");
 }
 
+/// The repo `backend` on the other machine, whose run writes `my logs/a.log`.
+fn env_with_logs_on_the_other_machine() -> Env {
+    let env = Env::with_repos(&[]);
+    env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
+        .assert()
+        .success();
+    env.octok(&[
+        "repo",
+        "set",
+        "backend",
+        "--run",
+        "mkdir -p 'my logs' && echo call > 'my logs/a.log'",
+        "--log",
+        "my logs",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env
+}
+
+/// The ssh options of each call whose remote command has `text`.
+fn ssh_options_of_calls_with(env: &Env, text: &str) -> Vec<String> {
+    let ssh_log = fs::read_to_string(env.machine_file("ssh.log")).unwrap();
+    let calls = ssh_log.split("-o ControlMaster=auto").skip(1);
+    let matching = calls.filter(|call| call.contains(text));
+    matching
+        .map(|call| call.split(" -- ").next().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn up_copies_the_log_files_of_a_repo_on_the_other_machine() {
+    let env = env_with_logs_on_the_other_machine();
+
+    env.octok(&["up", "--branch", "feat/login"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning").not());
+
+    let copied = last_run_dir(&env).join("repos/backend/files/my logs/a.log");
+    assert_eq!(fs::read_to_string(copied).unwrap(), "call\n");
+    let ssh_log = fs::read_to_string(env.machine_file("ssh.log")).unwrap();
+    let rsync = ssh_log
+        .lines()
+        .find(|line| line.contains("rsync --server"))
+        .unwrap_or_else(|| panic!("no rsync: {ssh_log}"));
+    assert!(rsync.contains("-o BatchMode=yes"), "{rsync}");
+}
+
+#[test]
+fn up_at_a_terminal_lists_the_log_files_unattended() {
+    let env = env_with_logs_on_the_other_machine();
+
+    finish(env.terminal(&["up", "--branch", "feat/login"]));
+
+    let listings = ssh_options_of_calls_with(&env, "-type f -newer");
+    assert!(!listings.is_empty());
+    for options in listings {
+        assert!(options.contains("-o BatchMode=yes"), "{options}");
+        assert!(options.contains("-o ServerAliveInterval=5"), "{options}");
+    }
+    // The start of the run happens before anything runs, where a question can be answered.
+    let marks = ssh_options_of_calls_with(&env, "--absolute-git-dir");
+    assert_eq!(marks.len(), 1);
+    assert!(!marks[0].contains("BatchMode"), "{}", marks[0]);
+}
+
+#[test]
+fn up_without_find_fails_at_the_start_of_the_logs_and_starts_nothing() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--run",
+        "echo started > started",
+        "--log",
+        "logs",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    let out = env
+        .octok(&["up", "--branch", "feat/login", "--json"])
+        .env("PATH", path_with_only(&env, &["git", "sh", "rsync", "rm"]))
+        .output()
+        .unwrap();
+
+    assert_ne!(out.status.code(), Some(0));
+    let failure: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(failure["error"]["code"], "command_failed");
+    let message = failure["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("sh (mark logs)") && message.contains("find"),
+        "{message}"
+    );
+    let checkout = env.workspace_dir("feat-login").join("frontend");
+    assert!(!checkout.join("started").exists());
+    assert!(!env.dir.path().join("logs").exists());
+    let git_dir = git(&checkout, &["rev-parse", "--absolute-git-dir"]);
+    assert!(!Path::new(&git_dir).join("octok-logs-since.tick").exists());
+}
+
+#[test]
+fn up_without_rsync_starts_nothing_when_a_repo_has_logs() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--run",
+        "echo started > started",
+        "--log",
+        "logs",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    let out = env
+        .octok(&["up", "--branch", "feat/login", "--json"])
+        .env("PATH", path_with_only(&env, &["git", "sh"]))
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(7));
+    let failure: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(failure["error"]["code"], "tool_not_found");
+    assert_eq!(failure["error"]["tool"], "rsync");
+    let checkout = env.workspace_dir("feat-login").join("frontend");
+    assert!(!checkout.join("started").exists());
+    assert!(!env.dir.path().join("logs").exists());
+}
+
 #[test]
 fn up_stops_the_commands_on_the_other_machine_on_ctrl_c() {
     Sleeping::on_the_other_machine().assert_stopped_by("-INT");
@@ -2906,6 +3333,27 @@ fn logs_of_a_repo_prints_its_terminal_log() {
 }
 
 #[test]
+fn rm_keeps_the_logs_until_rm_with_logs_deletes_them() {
+    let env = env_with_a_run();
+    let run = last_run_dir(&env);
+
+    env.octok(&["rm", "feat/login"]).assert().success();
+    assert!(run.is_dir());
+    let stdout = env.stdout(&["logs", "web", "--branch", "feat/login"]);
+    assert_eq!(stdout, "$ echo hello\nhello\nended (exit status: 0)\n");
+
+    env.octok(&["rm", "--logs", "feat/login"])
+        .assert()
+        .success()
+        .stdout("removed workspace `feat-login` from deeptree\n");
+    assert!(!env.dir.path().join("logs/deeptree/feat-login").exists());
+    env.octok(&["rm", "--logs", "feat/login"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("no workspace for `feat/login`"));
+}
+
+#[test]
 fn logs_takes_a_run_and_refuses_one_that_does_not_exist() {
     let env = env_with_a_run();
     let first = last_run_dir(&env);
@@ -3006,6 +3454,35 @@ fn logs_json_describes_the_run_without_its_output() {
     assert_eq!(web["repos"].as_array().unwrap().len(), 1);
     assert_eq!(web["repos"][0]["key"], "frontend");
     assert_eq!(web["path"], document["path"]);
+}
+
+#[test]
+fn logs_json_says_where_the_copied_files_are() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    let run = "mkdir -p logs && echo call > logs/a.log";
+    env.octok(&["repo", "set", "frontend", "--run", run, "--log", "logs"])
+        .assert()
+        .success();
+    env.octok(&["repo", "set", "backend", "--run", "echo hi"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env.octok(&["up", "--branch", "feat/login"])
+        .assert()
+        .success();
+
+    let document = env.json(&["--json", "logs", "--branch", "feat/login"]);
+
+    let files = last_run_dir(&env).join("repos/frontend/files");
+    let repos = &document["repos"];
+    assert_eq!(repos[0]["logs"], serde_json::json!(["logs"]));
+    assert_eq!(repos[0]["files"], files.display().to_string());
+    assert_eq!(
+        fs::read_to_string(files.join("logs/a.log")).unwrap(),
+        "call\n"
+    );
+    assert_eq!(repos[1]["logs"], serde_json::json!([]));
+    assert_eq!(repos[1]["files"], serde_json::Value::Null);
 }
 
 #[test]
@@ -3929,6 +4406,7 @@ fn repo_commands_print_the_resulting_repo_as_json() {
             "url": url,
             "base": base,
             "location": "local",
+            "logs": [],
         })
     };
 

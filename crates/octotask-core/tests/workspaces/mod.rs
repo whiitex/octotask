@@ -2,12 +2,15 @@
 //! local git repos used as remotes, with no network.
 
 mod dev;
+mod log_files;
 mod project;
 mod repos;
 mod runs;
 mod up;
 mod workspace;
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -154,4 +157,15 @@ fn refuse_missing_base(_repo: &str, _base: &str) -> bool {
 /// Answer to "which base branch?" for tests that leave the choice to the project.
 fn keep_project_base(_repo: &str, _branches: &OriginBranches) -> Option<String> {
     None
+}
+
+/// Whether this user is stopped by permissions at all: root is not.
+fn permissions_are_enforced() -> bool {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let locked = tmp.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let created = fs::File::create(locked.join("file")).is_ok();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    !created
 }

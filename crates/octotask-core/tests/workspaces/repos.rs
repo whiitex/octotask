@@ -742,6 +742,46 @@ fn a_name_both_set_and_removed_is_refused() {
     assert_eq!(fx.project(), before);
 }
 
+fn update_logs(fx: &Fixture, logs: &[(&str, bool)]) -> octotask_core::Result<String> {
+    let changes = RepoChanges {
+        logs,
+        ..Default::default()
+    };
+    update_repo(&fx.registry(), PROJECT, "frontend", &changes, |_, _| false)
+}
+
+#[test]
+fn update_repo_adds_and_removes_log_paths() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+
+    update_logs(&fx, &[("logs", true), ("server.log", true)]).unwrap();
+    assert_eq!(fx.project().repos["frontend"].logs, ["logs", "server.log"]);
+
+    update_logs(&fx, &[("logs", false)]).unwrap();
+    assert_eq!(fx.project().repos["frontend"].logs, ["server.log"]);
+}
+
+#[test]
+fn a_log_path_both_added_and_removed_changes_nothing() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    let before = fx.project();
+
+    let error = update_logs(
+        &fx,
+        &[("server.log", true), ("logs", true), ("logs", false)],
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, Error::InvalidLogPath { repo, path, reason }
+            if repo == "frontend" && path == "logs" && *reason == "is both added and removed"),
+        "{error:?}"
+    );
+    assert_eq!(fx.project(), before);
+}
+
 #[test]
 fn check_remote_branch_sees_what_was_pushed_since_the_last_fetch() {
     let fx = Fixture::new();

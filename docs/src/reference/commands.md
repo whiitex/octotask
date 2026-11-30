@@ -135,7 +135,7 @@ Commands:
 
 - [`octok repo add`](#octok-repo-add): Register a git repo in the project and clone it
 - [`octok repo ls`](#octok-repo-ls): List the project's repos
-- [`octok repo set`](#octok-repo-set): Change the alias, the base branch, the url, the location or the commands of a repo
+- [`octok repo set`](#octok-repo-set): Change the alias, the base branch, the url, the location, the commands, the env values or the log paths of a repo
 - [`octok repo rm`](#octok-repo-rm): Unregister a repo, given by key or alias, and delete its clone
 
 ## `octok repo add`
@@ -167,10 +167,10 @@ Usage: octok repo ls [OPTIONS]
 
 ## `octok repo set`
 
-Change the alias, the base branch, the url, the location or the commands of a repo
+Change the alias, the base branch, the url, the location, the commands, the env values or the log paths of a repo
 
 ```text
-Usage: octok repo set [OPTIONS] <--alias <ALIAS>|--no-alias|--base <BASE>|--no-base|--url <URL>|--location <LOCATION>|--no-location|--setup <SETUP>|--no-setup|--run <RUN>|--no-run|--env <NAME=VALUE>|--no-env <NAME>|--branch <BRANCH>> <REPO>
+Usage: octok repo set [OPTIONS] <--alias <ALIAS>|--no-alias|--base <BASE>|--no-base|--url <URL>|--location <LOCATION>|--no-location|--setup <SETUP>|--no-setup|--run <RUN>|--no-run|--env <NAME=VALUE>|--no-env <NAME>|--log <PATH>|--no-log <PATH>|--branch <BRANCH>> <REPO>
 ```
 
 Arguments:
@@ -192,6 +192,8 @@ Options:
 - `--no-run`: Remove the run command
 - `--env <NAME=VALUE>`: Env value of the setup and run commands, e.g. `PORT=9008`: can be repeated. A value can read others, e.g. `{{repos.backend.env.PORT}}`
 - `--no-env <NAME>`: Remove an env value: can be repeated
+- `--log <PATH>`: File or folder the code of the repo writes its logs to, relative to the checkout: octok up copies what changes there. Can be repeated
+- `--no-log <PATH>`: Stop copying a log path: can be repeated
 - `--branch <BRANCH>`: Change the run command and the env values in the workspace of this branch only
 
 ## `octok repo rm`
@@ -249,6 +251,7 @@ Arguments:
 Options:
 
 - `--force`: Also discard uncommitted changes and unpushed commits
+- `--logs`: Also delete the logs of its runs, which stay otherwise
 
 ## `octok checkout`
 
