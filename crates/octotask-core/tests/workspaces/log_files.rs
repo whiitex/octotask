@@ -7,7 +7,7 @@ use octotask_core::start_workspace;
 use serde_json::json;
 
 use crate::up::{Seen, WORKSPACE, checkout, workspace_with_commands};
-use crate::{Fixture, PROJECT};
+use crate::{Fixture, PROJECT, git};
 
 /// The workspace with the repo `api`, which runs `run` and writes its logs to `logs`.
 fn api_with_logs(run: &str, logs: &[&str]) -> Fixture {
@@ -63,6 +63,19 @@ fn a_file_written_during_the_run_is_copied() {
 
     assert_eq!(read(&files(&run).join("logs/tools/a.log")), "call\n");
     assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
+}
+
+#[test]
+fn a_file_written_right_at_the_start_is_copied() {
+    let fx = api_with_logs("echo call > server.log", &["server.log"]);
+
+    let (run, _) = run(&fx);
+
+    assert_eq!(read(&files(&run).join("server.log")), "call\n");
+    let git_dir = git(&checkout(&fx, "api"), &["rev-parse", "--absolute-git-dir"]);
+    let marker = Path::new(&git_dir).join("octok-logs-since");
+    assert!(marker.is_file());
+    assert!(!marker.with_extension("tick").exists());
 }
 
 #[test]

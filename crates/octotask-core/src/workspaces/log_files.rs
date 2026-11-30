@@ -9,7 +9,13 @@ use crate::{Location, Result};
 const MARK: &str = r#"
 cd "$1" || exit
 marker=$(git rev-parse --absolute-git-dir)/octok-logs-since || exit
-: >"$marker" && printf '%s\n' "$marker"
+probe=$marker.tick
+: >"$marker" || exit
+# `-newer` is strict: waiting for the clock to tick past the marker makes every later write newer.
+until [ -n "$(find "$probe" -newer "$marker" 2>/dev/null)" ]; do
+    : >"$probe" || exit
+done
+rm -f "$probe" && printf '%s\n' "$marker"
 "#;
 
 /// Prints the files under the log paths `$3...` of the checkout `$1` newer than the marker `$2`.

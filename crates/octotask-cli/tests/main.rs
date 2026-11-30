@@ -2948,7 +2948,7 @@ fn up_at_a_terminal_never_asks_while_copying_the_log_files() {
 
     finish(env.terminal(&["up", "--branch", "feat/login"]));
 
-    let listings = ssh_options_of_calls_with(&env, "-newer");
+    let listings = ssh_options_of_calls_with(&env, "-type f");
     assert!(!listings.is_empty());
     for options in listings {
         assert!(options.contains("-o BatchMode=yes"), "{options}");
