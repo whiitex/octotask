@@ -158,14 +158,16 @@ pub fn resolve_location(input: &str) -> Result<Location> {
 pub(super) fn command(
     host: &str,
     options: &[&str],
-    never_ask: bool,
+    unattended: bool,
     program: &str,
     dir: Option<&Path>,
     args: &[&str],
 ) -> Command {
     let mut command = Command::new(PROGRAM);
     command.args(own_options()).args(options);
-    if never_ask || NEVER_ASK.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
+    if unattended {
+        command.args(unattended_options());
+    } else if NEVER_ASK.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
         // Nobody is there to type a passphrase or accept a host key: fail instead of waiting.
         command.args(BATCH_MODE);
     }
@@ -181,14 +183,18 @@ pub(super) fn command(
 pub(super) fn rsync_shell() -> String {
     let mut words = vec![PROGRAM];
     words.extend(own_options());
-    words.extend(KEEP_ALIVE);
-    words.extend(BATCH_MODE);
+    words.extend(unattended_options());
     words.join(" ")
 }
 
 /// A character the shell reads as itself, outside quotes.
 pub(super) fn is_plain(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c)
+}
+
+/// For a command nobody watches: ssh never asks, and gives up on a machine that stops answering.
+fn unattended_options() -> Vec<&'static str> {
+    [KEEP_ALIVE.as_slice(), &BATCH_MODE].concat()
 }
 
 /// The options octok gives ssh for every command. None has a space.

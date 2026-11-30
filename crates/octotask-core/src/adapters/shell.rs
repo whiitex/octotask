@@ -171,14 +171,14 @@ pub(crate) fn run_script(
     script_at(Place::machine(location), name, script, args)
 }
 
-/// Like `run_script`, failing instead of asking for a passphrase: for a thread nobody watches.
-pub(crate) fn run_script_never_asking(
+/// Like `run_script`, for a thread nobody watches: ssh never asks and never hangs on a dead connection.
+pub(crate) fn run_script_unattended(
     location: &Location,
     name: &'static str,
     script: &str,
     args: &[&str],
 ) -> Result<String> {
-    script_at(Place::machine(location).never_asking(), name, script, args)
+    script_at(Place::machine(location).unattended(), name, script, args)
 }
 
 fn script_at(place: Place, name: &'static str, script: &str, args: &[&str]) -> Result<String> {

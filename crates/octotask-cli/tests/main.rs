@@ -2943,15 +2943,16 @@ fn up_copies_the_log_files_of_a_repo_on_the_other_machine() {
 }
 
 #[test]
-fn up_at_a_terminal_never_asks_while_copying_the_log_files() {
+fn up_at_a_terminal_lists_the_log_files_unattended() {
     let env = env_with_logs_on_the_other_machine();
 
     finish(env.terminal(&["up", "--branch", "feat/login"]));
 
-    let listings = ssh_options_of_calls_with(&env, "-type f");
+    let listings = ssh_options_of_calls_with(&env, "-type f -newer");
     assert!(!listings.is_empty());
     for options in listings {
         assert!(options.contains("-o BatchMode=yes"), "{options}");
+        assert!(options.contains("-o ServerAliveInterval=5"), "{options}");
     }
     // The start of the run happens before anything runs, where a question can be answered.
     let marks = ssh_options_of_calls_with(&env, "--absolute-git-dir");
