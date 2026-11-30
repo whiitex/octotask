@@ -164,6 +164,8 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 | ``env `API` of repo `shop-frontend` uses `{{ repos.backend.env.PORT }}`, which is not defined`` | `undefined_variable`, 3 | Set it with `octok repo set backend --env PORT=<value>`, or with `--branch` for this workspace only. |
 | ``env values refer to each other in a loop: shop-backend.A -> shop-backend.B -> ...`` | `env_cycle`, 2 | Change one value of the chain so that it no longer reads the next. |
 | ``invalid env `<name>` of repo `<repo>`: <reason>`` | `invalid_env`, 2 | Follow the [rules](commands/up.md#rules) of names, values and templates. |
+| ``invalid log path `<path>` of repo `<repo>`: <reason>`` | `invalid_log_path`, 2 | Give a path inside the checkout, as the [allowed values](reference/configuration.md#allowed-values) say, or fix it in the project file. |
+| ``` `rsync` not found: install it or add it to PATH``` | `tool_not_found`, 7 | Install `rsync`: `octok up` needs it for a repository with [log files](commands/logs.md#rules). |
 | ``repo `shop-agent` has no worktree in workspace ...`` | `no_worktree`, 3 | See the next section. |
 | ``workspace `feat-login` has no run ...`` | `no_runs`, 3 | Start it with `octok up`, or with `octok up <repo>` for a repository that no [kept run](commands/logs.md) started. |
 | ``workspace `feat-login` has no run `<id>` `` | `run_not_found`, 3 | Use the id of a [kept run](commands/logs.md), or leave out `--run`. |
@@ -171,6 +173,8 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 
 `<repo> | ended (exit status: N)` says how each repository ended, and a repository whose setup failed is not started: read the output above its `$ <setup command>` line, which `octok logs <repo>` prints again.
 ``warning: <path>: <reason>`` during `octok up` says that a write to the run folder failed: the commands go on, and [Logs](commands/logs.md) says what is saved.
+``warning: cannot copy the logs of `<repo>`: <error>`` says that a copy of the [log files](commands/logs.md#rules) failed: the commands go on, and the next copy tries again.
+For a repository on another machine, check that `rsync` and `find` are installed there.
 See [Running](commands/up.md) for the exit codes.
 
 ```console
@@ -322,7 +326,7 @@ error: no checkout has the file `nope`
 |---|---|---|
 | ``cannot run commands on `<host>` over ssh``, then the `ssh` output and hints | `ssh`, 7 | Run `ssh <host>` yourself, and answer a passphrase or host key prompt once, or run `octok set-ssh-passphrase <host>`. The `ssh` text names the cause: `Connection refused` or `Connection timed out` (network), `Permission denied (publickey)` (key), `Host key verification failed` (`known_hosts`). |
 | ``` `octok set-ssh-passphrase` asks at the terminal ...``` | `needs_terminal`, 2 | Run it yourself at a terminal, without `--json`. |
-| ``` `<program>` not found: install it or add it to PATH``` | `tool_not_found`, 7 | Put `git`, `gh`, `ssh` or `ssh-add` on `PATH`. `ssh` is needed only for another machine, `gh` only for `octok pr review`. |
+| ``` `<program>` not found: install it or add it to PATH``` | `tool_not_found`, 7 | Put `git`, `gh`, `ssh`, `ssh-add` or `rsync` on `PATH`. `ssh` is needed only for another machine, `gh` only for `octok pr review`, `rsync` only for [log files](commands/logs.md#rules). |
 | ``cannot run `<program>` in <dir>: <reason>`` | `spawn`, 7 | Check that the folder exists and that you may run the program. |
 
 The checklist is in [Repositories on another machine](guides/remote-machine.md).

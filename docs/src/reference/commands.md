@@ -135,7 +135,7 @@ Commands:
 
 - [`octok repo add`](#octok-repo-add): Register a git repo in the project and clone it
 - [`octok repo ls`](#octok-repo-ls): List the project's repos
-- [`octok repo set`](#octok-repo-set): Change the alias, the base branch, the url, the location or the commands of a repo
+- [`octok repo set`](#octok-repo-set): Change the alias, the base branch, the url, the location, the commands, the env values or the log paths of a repo
 - [`octok repo rm`](#octok-repo-rm): Unregister a repo, given by key or alias, and delete its clone
 
 ## `octok repo add`
@@ -167,7 +167,7 @@ Usage: octok repo ls [OPTIONS]
 
 ## `octok repo set`
 
-Change the alias, the base branch, the url, the location or the commands of a repo
+Change the alias, the base branch, the url, the location, the commands, the env values or the log paths of a repo
 
 ```text
 Usage: octok repo set [OPTIONS] <--alias <ALIAS>|--no-alias|--base <BASE>|--no-base|--url <URL>|--location <LOCATION>|--no-location|--setup <SETUP>|--no-setup|--run <RUN>|--no-run|--env <NAME=VALUE>|--no-env <NAME>|--log <PATH>|--no-log <PATH>|--branch <BRANCH>> <REPO>

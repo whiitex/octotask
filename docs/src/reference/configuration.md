@@ -144,6 +144,7 @@ Each entry of `repos` is a repository, under its key.
 | `setup` | no | The shell command `octok up` runs to prepare a checkout before its first run, such as `npm ci`. |
 | `run` | no | The shell command `octok up` runs to start the repository, in its checkout. |
 | `env` | no | The env values of `setup` and `run`, by name. A value can read others with templates: see [shared values](../commands/up.md#rules). Set by `octok repo set --env`. |
+| `logs` | no | The files and folders the code of the repository writes its logs to, relative to its checkout, as a list. `octok up` copies what changes there to the run: see [Logs](../commands/logs.md#rules). Set by `octok repo set --log`. |
 
 ### Workspaces
 
@@ -175,6 +176,7 @@ Each entry of a workspace `repos` has:
 | `url` | `https://`, `http://`, `ssh://`, `git://` or `file://` followed by a path, an absolute path, or the `[user@]host:path` form. No whitespace. |
 | Location | `local`, or `<host>:<absolute path>`. The host is letters, digits, `.`, `_`, `-` and `@`, and does not start with `-`. The path has no control characters. |
 | `setup`, `run` | Any text that is not empty or only blanks. It is handed to `sh` as it is. |
+| A path of `logs` | Not empty, relative to the checkout, without a `..` part, on one line. |
 | Workspace name | Not empty and without `/`. |
 | Keys under a workspace `repos` | They must be repositories of the project. |
 

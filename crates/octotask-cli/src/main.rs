@@ -330,7 +330,8 @@ enum RepoCommand {
     },
     /// List the project's repos
     Ls,
-    /// Change the alias, the base branch, the url, the location or the commands of a repo
+    /// Change the alias, the base branch, the url, the location, the commands, the env values or
+    /// the log paths of a repo
     Set {
         /// Key or alias of the repo
         repo: String,

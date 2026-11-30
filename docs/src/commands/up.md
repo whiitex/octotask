@@ -19,6 +19,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 | `octok repo set <repo> --run <command>` | Sets the run command. `--no-run` removes it. |
 | `octok repo set <repo> --setup <command>` | Sets the setup command. `--no-setup` removes it. |
 | `octok repo set <repo> --env <name>=<value>` | Sets an env value. `--no-env <name>` removes it. |
+| `octok repo set <repo> --log <path>` | Copies the log files under that path of the checkout to each run: see [Logs](logs.md). `--no-log <path>` stops it. |
 | `... --branch <branch>` | Applies `--run`, `--no-run`, `--env` or `--no-env` to the workspace of that branch only, even before it exists. |
 | `octok up [<repo>...] [-b <branch>]` | Starts the named repositories, or every one with a run command. |
 
@@ -39,6 +40,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
   `--json` prints one event per line: see [JSON output](../agents/json-output.md#octok-up).
 - **Logs:** every run is saved on this machine, and `octok up` first prints `logs: <run folder>` on stderr.
   [`octok logs`](logs.md) reads the run folder.
+  The files under the `--log` paths of a repository are copied there too: see [Logs](logs.md#rules).
 - **Ending:** a command that ends does not stop the others, and `octok up` returns when all have ended.
   `Ctrl-C`, `SIGTERM` or `SIGHUP` send `SIGTERM` to every command and what it started, then `SIGKILL` after 10 seconds.
   No process is left behind, also on [another machine](locations.md), where a command stops by itself 30 seconds after losing `octok`.
@@ -51,6 +53,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 | 1 | A repository ended with another status, or a setup failed. |
 | 2 | Not inside a workspace and no `--branch`. |
 | 3 | Refused before the start: unknown repository or workspace, no run command, undefined value. |
+| 7 | Refused before the start: `rsync` is not installed while a repository has log paths, or another machine cannot be reached. |
 | 130 | Stopped with `Ctrl-C`, `SIGTERM` or `SIGHUP`. |
 
 ## Example: set the commands

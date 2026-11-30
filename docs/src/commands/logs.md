@@ -4,15 +4,17 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
 
 ## How to use it
 
-1. Start the workspace with [`octok up`](up.md): every run is saved, and its first line is `logs: <run folder>`.
-2. Once it has ended, or while it runs, see how each repository ended with `octok logs`, from any folder inside the workspace, or with `octok logs --branch <branch>` from anywhere.
-3. Print what one repository printed with `octok logs <repo>`.
-4. Read an older run with `octok logs --run <id>`, where `<id>` is the name of its folder.
+1. If the code of a repository writes its own log files, name their file or folder, relative to the checkout: `octok repo set <repo> --log logs`.
+2. Start the workspace with [`octok up`](up.md): every run is saved, and its first line is `logs: <run folder>`.
+3. Once it has ended, or while it runs, see how each repository ended with `octok logs`, from any folder inside the workspace, or with `octok logs --branch <branch>` from anywhere.
+4. Print what one repository printed with `octok logs <repo>`, and find the copies of its log files in `repos/<repo key>/files` of the run folder.
+5. Read an older run with `octok logs --run <id>`, where `<id>` is the name of its folder.
 
 ## Options
 
 | Command | What it does |
 |---|---|
+| `octok repo set <repo> --log <path>` | Copies the log files under `<path>` of the checkout to each run. `--no-log <path>` stops it. Both can be repeated. |
 | `octok logs` | Prints one line per repository of the last run, with how it ended and its terminal log, then the run folder. |
 | `octok logs <repo>` | Prints the terminal log of the repository, from the last run that started it. |
 | `... -b <branch>` | Reads the workspace of that branch, from anywhere. |
@@ -26,6 +28,14 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
 - **Files:** `run.json` is the summary of the run, and `run.lock` is held while it runs.
   `repos/<repo key>/terminal.log` is what the repository printed, as it is, with the `$ <command>` lines and a last line that says how it ended.
   `timeline.log` has every line of every repository in the order they came, as `HH:MM:SS.mmm <repo> | <line>`.
+  `repos/<repo key>/files/` holds the copies of the log files of the repository.
+- **Log files:** for each `--log` path of a repository, `octok up` copies the files changed there since the run started to `repos/<repo key>/files/`, under the same path as in the checkout.
+  It copies every 5 seconds while the commands of the repository run, and one last time after they end, before `octok up` returns.
+  A path that does not exist is skipped, and a file deleted in the checkout stays in the copy.
+  A log path that is itself a symbolic link is not followed, so nothing is copied from it.
+  The copy needs `rsync` on this machine, and `rsync` and `find` on the other machine of a repository that lives elsewhere.
+  Without `rsync` here, `octok up` starts nothing when a repository to start has log paths, and fails with ``` `rsync` not found``` and exit code 7.
+  A copy that fails prints ``warning: cannot copy the logs of `<repo key>`: <error>`` once per repository: the commands go on, the next copy tries again, and the exit code does not change.
 - **Run id:** the local date and time of the start, `YYYYMMDD-HHMMSS`, with `-2`, `-3` and so on for runs started in the same second.
   `latest` is a link to the last run started.
 - **Ten runs** of a workspace are kept: each `octok up` deletes the older ones, but never a run still going.
@@ -36,7 +46,7 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
   With `--run <id>`, that run must have started it.
 - **Never saved:** env values, and the text of the `setup` and `run` commands outside the `$` lines of `terminal.log` and `timeline.log`.
   `run.json` and the document of `octok logs` hold neither, and never a log.
-- **Secrets:** a log holds whatever a command printed, secrets included.
+- **Secrets:** a log, or a copied log file, holds whatever a command printed or wrote, secrets included.
   It stays on this machine, outside the checkouts, and goes away with the workspace in [`octok rm`](workspaces.md) and with the project in [`octok project rm`](project.md).
 - **Write errors:** when the run folder cannot be created, nothing starts.
   When a later write fails, `octok up` prints `warning: <path>: <reason>` once and the commands go on.
@@ -139,6 +149,25 @@ $ octok up backend --json
 {"schema":1,"event":"exited","repo":"shop-backend","code":2,"signal":null,"outcome":"failed"}
 $ octok logs --json
 {"schema":1,"run":"[..]","project":"shop","workspace":"feat-cart","started":"[..]","stopped":null,"ended":"[..]","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","head":"de0859773f10821a8ae2ee138dc2bd158b53fd46","logs":[],"ended":"[..]","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/[..]/repos/shop-backend/terminal.log","files":null}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
+```
+
+## Example: copy the log files
+
+The backend writes its own log to `logs/server.log`, and the run keeps a copy of it:
+
+```console
+$ octok repo set backend --run 'mkdir -p logs && echo listening > logs/server.log' --log logs
+updated `shop-backend (backend)` in shop
+$ octok up backend
+logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
+backend | $ mkdir -p logs && echo listening > logs/server.log
+backend | ended (exit status: 0)
+$ find "$OCTOTASK_HOME/logs/shop/feat-cart/latest/repos/shop-backend/files"
+/Users/you/.octotask/logs/shop/feat-cart/latest/repos/shop-backend/files
+/Users/you/.octotask/logs/shop/feat-cart/latest/repos/shop-backend/files/logs
+/Users/you/.octotask/logs/shop/feat-cart/latest/repos/shop-backend/files/logs/server.log
+$ cat "$OCTOTASK_HOME/logs/shop/feat-cart/latest/repos/shop-backend/files/logs/server.log"
+listening
 ```
 
 ## Example: what is refused
