@@ -7,6 +7,9 @@ use crate::{Error, Location, Result};
 
 const PROGRAM: &str = "rsync";
 
+/// `--copy-links` copies a log path that is a link to a file as that file, not as a link.
+const OPTIONS: [&str; 3] = ["-a", "--copy-links", "--files-from=-"];
+
 /// Fails with `ToolNotFound("rsync")` when this machine has no `rsync`.
 pub fn require_rsync() -> Result<()> {
     run_checked(PROGRAM, Place::here(), &["--version"]).map(drop)
@@ -22,26 +25,22 @@ pub fn copy_files(location: &Location, from: &Path, files: &str, to: &Path) -> R
         source,
     })?;
     let to = format!("{}/", to.display());
-    let args = match location.host() {
+    let specific = match location.host() {
         None => local_args(from, &to),
         Some(host) => remote_args(host, from, &to),
     };
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut args = OPTIONS.to_vec();
+    args.extend(specific.iter().map(String::as_str));
     run_checked_with_input(PROGRAM, Place::here(), &args, files).map(drop)
 }
 
 fn local_args(from: &Path, to: &str) -> Vec<String> {
-    let from = format!("{}/", from.display());
-    ["-a", "--files-from=-", &from, to]
-        .map(String::from)
-        .to_vec()
+    vec![format!("{}/", from.display()), to.into()]
 }
 
 /// The source is `.` where the remote rsync starts: rsync 3 and openrsync quote an rsync path differently.
 fn remote_args(host: &str, from: &Path, to: &str) -> Vec<String> {
     vec![
-        "-a".into(),
-        "--files-from=-".into(),
         "-e".into(),
         ssh::rsync_shell(),
         format!("--rsync-path=cd {} && rsync", escape_unquoted(from)),

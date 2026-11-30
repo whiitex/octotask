@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use octotask_core::{Error, Location, copy_files, require_rsync};
@@ -70,6 +71,31 @@ fn files_are_copied_from_another_machine() {
         return;
     }
     FakeRemote::new().run_in_child(module_path!(), "files_are_copied_from_another_machine");
+}
+
+#[test]
+fn a_link_to_a_file_is_copied_as_its_content_from_another_machine() {
+    if is_child() {
+        let home = fake_remote_path(FakeRemote::HOME);
+        let checkout = home.join("checkout");
+        write(&home.join("outside.log"), "call\n");
+        fs::create_dir_all(&checkout).unwrap();
+        symlink(home.join("outside.log"), checkout.join("server.log")).unwrap();
+        let vm = Location::remote("vm", &home).unwrap();
+        let tmp = TempDir::new().unwrap();
+        let to = tmp.path().join("files");
+
+        copy_files(&vm, &checkout, "./server.log\n", &to).unwrap();
+
+        let copied = to.join("server.log");
+        assert!(fs::symlink_metadata(&copied).unwrap().is_file());
+        assert_eq!(read(&copied), "call\n");
+        return;
+    }
+    FakeRemote::new().run_in_child(
+        module_path!(),
+        "a_link_to_a_file_is_copied_as_its_content_from_another_machine",
+    );
 }
 
 #[test]

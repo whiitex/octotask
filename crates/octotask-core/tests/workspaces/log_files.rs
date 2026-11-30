@@ -143,6 +143,21 @@ fn a_log_path_that_is_a_symbolic_link_is_followed() {
 }
 
 #[test]
+fn a_log_path_that_is_a_link_to_a_file_is_copied_as_its_content() {
+    let fx = api_with_logs("echo call > server.log", &["server.log"]);
+    let outside = fx.tmp.path().join("outside.log");
+    fs::write(&outside, "").unwrap();
+    symlink(&outside, checkout(&fx, "api").join("server.log")).unwrap();
+
+    let (run, seen) = run(&fx);
+
+    assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
+    let copied = files(&run).join("server.log");
+    assert!(fs::symlink_metadata(&copied).unwrap().is_file());
+    assert_eq!(read(&copied), "call\n");
+}
+
+#[test]
 fn files_are_copied_while_the_repo_still_runs() {
     let fx = api_with_logs(
         "mkdir -p logs && echo early > logs/a.log && sleep 300",
