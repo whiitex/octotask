@@ -25,11 +25,13 @@ const CHANGED: &str = r#"
 cd "$1" || exit
 marker=$2
 shift 2
+status=0
 for path in "$@"; do
     # The `./` keeps a path that starts with `-` from being an option; `-H` follows a path that is a link.
     [ -e "./$path" ] || continue
-    find -H "./$path" -type f -newer "$marker" -print0 || exit
+    find -H "./$path" -type f -newer "$marker" -print0 || status=$?
 done
+exit "$status"
 "#;
 
 /// The log files of one repo in one run: what changed since the run started is copied to the run folder.
@@ -57,7 +59,9 @@ impl LogFiles {
         let checkout = self.checkout.to_string_lossy();
         let mut args = vec![checkout.as_ref(), self.marker.as_str()];
         args.extend(self.paths.iter().map(String::as_str));
-        let changed = run_script_unattended(&self.location, "list logs", CHANGED, &args)?;
-        copy_files(&self.location, &self.checkout, &changed, to)
+        let (changed, listed) = run_script_unattended(&self.location, "list logs", CHANGED, &args);
+        // What could be listed is copied even when a log path could not be read whole.
+        let copied = copy_files(&self.location, &self.checkout, &changed, to);
+        listed.and(copied)
     }
 }

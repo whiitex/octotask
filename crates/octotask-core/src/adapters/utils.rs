@@ -104,6 +104,26 @@ pub(super) fn run_checked(program: &'static str, place: Place, args: &[&str]) ->
     stdout_of_success(program, place, args, &output)
 }
 
+/// Like `run_checked`, but returns the stdout of a program that failed too, beside the failure.
+pub(super) fn run_partial(
+    program: &'static str,
+    place: Place,
+    args: &[&str],
+) -> (String, Result<()>) {
+    match run_captured(program, place, args) {
+        Err(error) => (String::new(), Err(error)),
+        Ok(output) => {
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let ended = if output.status.success() {
+                Ok(())
+            } else {
+                Err(failure(program, place, args, &output))
+            };
+            (stdout, ended)
+        }
+    }
+}
+
 /// Like `run_checked`, with `input` written to the stdin of the program.
 pub(super) fn run_checked_with_input(
     program: &'static str,

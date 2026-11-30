@@ -7,6 +7,9 @@ use crate::{Error, Location, Result};
 
 const PROGRAM: &str = "rsync";
 
+/// The status of rsync when a file was deleted while it copied it: nothing left to copy.
+const VANISHED: i32 = 24;
+
 /// `--copy-links` copies a log path that is a link to a file as that file, not as a link.
 const OPTIONS: [&str; 4] = ["-a", "--copy-links", "--from0", "--files-from=-"];
 
@@ -31,7 +34,10 @@ pub fn copy_files(location: &Location, from: &Path, files: &str, to: &Path) -> R
     };
     let mut args = OPTIONS.to_vec();
     args.extend(specific.iter().map(String::as_str));
-    run_checked_with_input(PROGRAM, Place::here(), &args, files).map(drop)
+    match run_checked_with_input(PROGRAM, Place::here(), &args, files) {
+        Err(Error::CommandFailed { status, .. }) if status.code() == Some(VANISHED) => Ok(()),
+        result => result.map(drop),
+    }
 }
 
 fn local_args(from: &Path, to: &str) -> Vec<String> {

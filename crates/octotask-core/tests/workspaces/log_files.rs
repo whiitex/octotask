@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -8,7 +8,7 @@ use octotask_core::start_workspace;
 use serde_json::json;
 
 use crate::up::{Seen, WORKSPACE, checkout, workspace_with_commands};
-use crate::{Fixture, PROJECT, git};
+use crate::{Fixture, PROJECT, git, permissions_are_enforced};
 
 /// The workspace with the repo `api`, which runs `run` and writes its logs to `logs`.
 fn api_with_logs(run: &str, logs: &[&str]) -> Fixture {
@@ -172,6 +172,32 @@ b.log""#,
     assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
     assert_eq!(read(&files(&run).join("logs/a\nb.log")), "call\n");
     assert!(!files(&run).join("b.log").exists());
+}
+
+#[test]
+fn the_files_that_can_be_read_are_copied_when_one_folder_cannot() {
+    if !permissions_are_enforced() {
+        return;
+    }
+    let fx = api_with_logs(
+        "echo call > logs/a.log; echo up > server.log",
+        &["logs", "server.log"],
+    );
+    let secret = checkout(&fx, "api").join("logs/secret");
+    fs::create_dir_all(&secret).unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let (run, seen) = run(&fx);
+
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(read(&files(&run).join("logs/a.log")), "call\n");
+    assert_eq!(read(&files(&run).join("server.log")), "up\n");
+    assert_eq!(seen.warnings.len(), 1, "{:?}", seen.warnings);
+    assert!(
+        seen.warnings[0].starts_with("cannot copy the logs of `api`: "),
+        "{}",
+        seen.warnings[0]
+    );
 }
 
 #[test]

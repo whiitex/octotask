@@ -1,6 +1,7 @@
-use std::ffi::OsStr;
+use std::env;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use octotask_core::{Error, Location, copy_files, require_rsync};
@@ -95,6 +96,37 @@ fn a_link_to_a_file_is_copied_as_its_content_from_another_machine() {
     FakeRemote::new().run_in_child(
         module_path!(),
         "a_link_to_a_file_is_copied_as_its_content_from_another_machine",
+    );
+}
+
+#[test]
+fn a_file_that_vanished_during_the_copy_is_not_a_failure() {
+    if is_child() {
+        let tmp = TempDir::new().unwrap();
+        let to = tmp.path().join("files");
+
+        let vanished = copy_files(&Location::Local, tmp.path(), "vanished.log\0", &to);
+        let failed = copy_files(&Location::Local, tmp.path(), "other.log\0", &to);
+
+        vanished.unwrap();
+        assert!(
+            matches!(failed, Err(Error::CommandFailed { .. })),
+            "{failed:?}"
+        );
+        return;
+    }
+    // rsync exits 24 when a file vanished while it copied: this one does for `vanished.log`.
+    let bin = TempDir::new().unwrap();
+    let fake = bin.path().join("rsync");
+    fs::write(&fake, "#!/bin/sh\ngrep -q vanished && exit 24\nexit 23\n").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = OsString::from(bin.path());
+    path.push(":");
+    path.push(env::var_os("PATH").unwrap_or_default());
+    run_in_child(
+        module_path!(),
+        "a_file_that_vanished_during_the_copy_is_not_a_failure",
+        &[("PATH", &path)],
     );
 }
 

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use super::utils::{Place, run_checked, spawn_piped};
+use super::utils::{Place, run_checked, run_partial, spawn_piped};
 use crate::{Error, Location, Result};
 
 /// Runs the commands of a repo in the directory `$1`: the setup `$3` if it is due, then
@@ -168,23 +168,31 @@ pub(crate) fn run_script(
     script: &str,
     args: &[&str],
 ) -> Result<String> {
-    script_at(Place::machine(location), name, script, args)
+    let place = Place::machine(location);
+    run_checked("sh", place, &script_args(script, args)).map_err(|error| named(error, name))
 }
 
-/// Like `run_script`, for a thread nobody watches: ssh never asks and never hangs on a dead connection.
+/// Like `run_script`, for a thread nobody watches (ssh never asks nor hangs), keeping what a failed script printed.
 pub(crate) fn run_script_unattended(
     location: &Location,
     name: &'static str,
     script: &str,
     args: &[&str],
-) -> Result<String> {
-    script_at(Place::machine(location).unattended(), name, script, args)
+) -> (String, Result<()>) {
+    let place = Place::machine(location).unattended();
+    let (printed, ended) = run_partial("sh", place, &script_args(script, args));
+    (printed, ended.map_err(|error| named(error, name)))
 }
 
-fn script_at(place: Place, name: &'static str, script: &str, args: &[&str]) -> Result<String> {
+fn script_args<'a>(script: &'a str, args: &[&'a str]) -> Vec<&'a str> {
     let mut all = vec!["-c", script, "sh"];
     all.extend(args);
-    run_checked("sh", place, &all).map_err(|error| match error {
+    all
+}
+
+/// The error of a script, with `name` in place of its text.
+fn named(error: Error, name: &'static str) -> Error {
+    match error {
         Error::CommandFailed {
             dir,
             status,
@@ -197,7 +205,7 @@ fn script_at(place: Place, name: &'static str, script: &str, args: &[&str]) -> R
             stderr,
         },
         other => other,
-    })
+    }
 }
 
 /// The first lines the supervisor reads: `NAME=value` each, then an empty line.
