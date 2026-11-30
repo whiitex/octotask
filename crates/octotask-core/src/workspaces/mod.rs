@@ -2,6 +2,7 @@
 
 mod cache;
 mod dev;
+mod log_files;
 mod open;
 mod project;
 mod repos;

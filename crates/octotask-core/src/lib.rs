@@ -8,8 +8,8 @@ mod utils;
 mod workspaces;
 
 pub use adapters::{
-    Commit, Editor, Gh, Git, OriginBranches, PullRequest, Ssh, SshSettings, resolve_location,
-    ssh_config_hosts,
+    Commit, Editor, Gh, Git, OriginBranches, PullRequest, Ssh, SshSettings, copy_files,
+    require_rsync, resolve_location, ssh_config_hosts,
 };
 pub use config::{
     Location, Project, Registry, Repo, WorkspaceRepo, WorkspaceSettings, repo_key_from_url,

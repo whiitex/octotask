@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::{RunDir, RunSummary, SUMMARY_FILE, is_live, list_runs, terminal_path};
+use super::{RunDir, RunSummary, SUMMARY_FILE, files_path, is_live, list_runs, terminal_path};
 use crate::workspaces::workspace::members_of_existing;
 use crate::{Error, Home, Project, Result};
 
@@ -31,6 +31,11 @@ pub struct Run {
 impl Run {
     pub fn terminal_log(&self, key: &str) -> PathBuf {
         terminal_path(&self.path, key)
+    }
+
+    /// Where the log files of the repo are copied, whether it has any or not.
+    pub fn files_dir(&self, key: &str) -> PathBuf {
+        files_path(&self.path, key)
     }
 
     /// A lock that cannot be probed is taken as nobody's, as pruning does.

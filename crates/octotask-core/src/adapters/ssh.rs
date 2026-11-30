@@ -160,10 +160,7 @@ pub(super) fn command(
     args: &[&str],
 ) -> Command {
     let mut command = Command::new(PROGRAM);
-    command.args(SHARED_CONNECTION).args(options);
-    if cfg!(target_os = "macos") {
-        command.args(KEYCHAIN);
-    }
+    command.args(own_options()).args(options);
     if NEVER_ASK.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
         // Nobody is there to type a passphrase or accept a host key: fail instead of waiting.
         command.args(["-o", "BatchMode=yes"]);
@@ -174,6 +171,29 @@ pub(super) fn command(
         .arg(remote_command_line(program, dir, args))
         .stdin(Stdio::null());
     command
+}
+
+/// The ssh of `rsync -e`, one string it splits on spaces, that never asks: rsync gives it no terminal.
+pub(super) fn rsync_shell() -> String {
+    let mut words = vec![PROGRAM];
+    words.extend(own_options());
+    words.extend(KEEP_ALIVE);
+    words.extend(["-o", "BatchMode=yes"]);
+    words.join(" ")
+}
+
+/// A character the shell reads as itself, outside quotes.
+pub(super) fn is_plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c)
+}
+
+/// The options octok gives ssh for every command. None has a space.
+fn own_options() -> Vec<&'static str> {
+    let mut options = SHARED_CONNECTION.to_vec();
+    if cfg!(target_os = "macos") {
+        options.extend(KEYCHAIN);
+    }
+    options
 }
 
 /// sshd hands the command to the remote user's shell as one string, so every word is quoted.
@@ -196,7 +216,6 @@ fn remote_command_line(program: &str, dir: Option<&Path>, args: &[&str]) -> Stri
 }
 
 fn shell_quote(word: &str) -> String {
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
     if !word.is_empty() && word.chars().all(is_plain) {
         word.to_string()
     } else {

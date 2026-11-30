@@ -11,8 +11,8 @@ use jiff::ZonedDateTime;
 use serde::Serialize;
 
 use super::{
-    LATEST, LOCK_FILE, Outcome, RepoRun, RunDir, RunSummary, SUMMARY_FILE, TIMELINE_FILE, is_live,
-    list_runs, terminal_path,
+    LATEST, LOCK_FILE, Outcome, RepoRun, RunDir, RunSummary, SUMMARY_FILE, TIMELINE_FILE,
+    files_path, is_live, list_runs, terminal_path,
 };
 use crate::utils::{create_parent, lock_exclusive, write_atomic_in_existing_dir};
 use crate::{Error, Home, Result};
@@ -28,6 +28,7 @@ pub(crate) struct RepoStart<'a> {
     pub(crate) location: String,
     pub(crate) branch: Option<String>,
     pub(crate) head: String,
+    pub(crate) logs: &'a [String],
 }
 
 /// The run folder being written. It stays live, so never pruned, until it is dropped.
@@ -75,6 +76,11 @@ impl RunLog {
 
     pub(crate) fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Where the log files of the repo `key` are copied.
+    pub(crate) fn files_dir(&self, key: &str) -> PathBuf {
+        files_path(&self.dir, key)
     }
 
     /// Label of the repo at `index`: alias or key, padded to the widest.
@@ -165,6 +171,7 @@ impl RepoRun {
             location: repo.location.clone(),
             branch: repo.branch.clone(),
             head: repo.head.clone(),
+            logs: repo.logs.to_vec(),
             ended: None,
             outcome: None,
             code: None,

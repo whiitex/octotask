@@ -285,6 +285,21 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
+/// A `PATH` with only these programs: a folder of the real `PATH` has the others a test needs.
+fn path_with_only(env: &Env, programs: &[&str]) -> PathBuf {
+    let bin = env.machine_file("only these programs");
+    fs::create_dir_all(&bin).unwrap();
+    for program in programs {
+        let found = Command::new("sh")
+            .args(["-c", "command -v \"$1\"", "sh", program])
+            .output()
+            .unwrap();
+        let found = String::from_utf8(found.stdout).unwrap();
+        symlink(found.trim_end(), bin.join(program)).unwrap();
+    }
+    bin
+}
+
 /// Links the fake program `program` of the core fixtures into `bin`.
 fn install(bin: &Path, program: &str) {
     install_as(bin, program, program);
@@ -2878,6 +2893,71 @@ fn up_runs_the_commands_of_a_repo_on_the_other_machine_in_its_checkout() {
 }
 
 #[test]
+fn up_copies_the_log_files_of_a_repo_on_the_other_machine() {
+    let env = Env::with_repos(&[]);
+    env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
+        .assert()
+        .success();
+    env.octok(&[
+        "repo",
+        "set",
+        "backend",
+        "--run",
+        "mkdir -p 'my logs' && echo call > 'my logs/a.log'",
+        "--log",
+        "my logs",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    env.octok(&["up", "--branch", "feat/login"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning").not());
+
+    let copied = last_run_dir(&env).join("repos/backend/files/my logs/a.log");
+    assert_eq!(fs::read_to_string(copied).unwrap(), "call\n");
+    let ssh_log = fs::read_to_string(env.machine_file("ssh.log")).unwrap();
+    let rsync = ssh_log
+        .lines()
+        .find(|line| line.contains("rsync --server"))
+        .unwrap_or_else(|| panic!("no rsync: {ssh_log}"));
+    assert!(rsync.contains("-o BatchMode=yes"), "{rsync}");
+}
+
+#[test]
+fn up_without_rsync_starts_nothing_when_a_repo_has_logs() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--run",
+        "echo started > started",
+        "--log",
+        "logs",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    let out = env
+        .octok(&["up", "--branch", "feat/login", "--json"])
+        .env("PATH", path_with_only(&env, &["git", "sh"]))
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(7));
+    let failure: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(failure["error"]["code"], "tool_not_found");
+    assert_eq!(failure["error"]["tool"], "rsync");
+    let checkout = env.workspace_dir("feat-login").join("frontend");
+    assert!(!checkout.join("started").exists());
+    assert!(!env.dir.path().join("logs").exists());
+}
+
+#[test]
 fn up_stops_the_commands_on_the_other_machine_on_ctrl_c() {
     Sleeping::on_the_other_machine().assert_stopped_by("-INT");
 }
@@ -3081,6 +3161,35 @@ fn logs_json_describes_the_run_without_its_output() {
     assert_eq!(web["repos"].as_array().unwrap().len(), 1);
     assert_eq!(web["repos"][0]["key"], "frontend");
     assert_eq!(web["path"], document["path"]);
+}
+
+#[test]
+fn logs_json_says_where_the_copied_files_are() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    let run = "mkdir -p logs && echo call > logs/a.log";
+    env.octok(&["repo", "set", "frontend", "--run", run, "--log", "logs"])
+        .assert()
+        .success();
+    env.octok(&["repo", "set", "backend", "--run", "echo hi"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env.octok(&["up", "--branch", "feat/login"])
+        .assert()
+        .success();
+
+    let document = env.json(&["--json", "logs", "--branch", "feat/login"]);
+
+    let files = last_run_dir(&env).join("repos/frontend/files");
+    let repos = &document["repos"];
+    assert_eq!(repos[0]["logs"], serde_json::json!(["logs"]));
+    assert_eq!(repos[0]["files"], files.display().to_string());
+    assert_eq!(
+        fs::read_to_string(files.join("logs/a.log")).unwrap(),
+        "call\n"
+    );
+    assert_eq!(repos[1]["logs"], serde_json::json!([]));
+    assert_eq!(repos[1]["files"], serde_json::Value::Null);
 }
 
 #[test]

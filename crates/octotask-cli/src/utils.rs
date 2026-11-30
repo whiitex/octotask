@@ -403,7 +403,7 @@ pub(crate) fn print_status(status: &Status) {
     print_orphan_caches(status);
 }
 
-/// `run.json` with the state, the folder and each terminal log of the run, `key` only when given.
+/// `run.json` with the state and the paths of the run and of each repo, `key` only when given.
 fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
     let repos: Vec<serde_json::Value> = run
         .summary
@@ -413,6 +413,8 @@ fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
         .map(|repo| {
             let mut document = json!(repo);
             document["terminal"] = json!(run.terminal_log(&repo.key));
+            let has_logs = !repo.logs.is_empty();
+            document["files"] = json!(has_logs.then(|| run.files_dir(&repo.key)));
             document
         })
         .collect();

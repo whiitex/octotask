@@ -1,7 +1,8 @@
-use std::io::{self, ErrorKind, PipeReader};
+use std::io::{self, ErrorKind, PipeReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::thread;
 
 use super::ssh;
 use crate::config::remote_path;
@@ -86,10 +87,30 @@ impl<'a> Place<'a> {
 /// Runs `program <args>` and returns its stdout. Any non-zero exit is an error.
 pub(super) fn run_checked(program: &'static str, place: Place, args: &[&str]) -> Result<String> {
     let output = run_captured(program, place, args)?;
-    if !output.status.success() {
-        return Err(failure(program, place, args, &output));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    stdout_of_success(program, place, args, &output)
+}
+
+/// Like `run_checked`, with `input` written to the stdin of the program.
+pub(super) fn run_checked_with_input(
+    program: &'static str,
+    place: Place,
+    args: &[&str],
+    input: &str,
+) -> Result<String> {
+    let failed_to_start = |source| spawn_error(program, place, source);
+    let mut child = command(program, place, args, &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed_to_start)?;
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    // From a thread of its own, so a program that writes before it reads never blocks.
+    let output = thread::scope(|scope| {
+        scope.spawn(move || stdin.write_all(input.as_bytes()));
+        child.wait_with_output()
+    });
+    stdout_of_success(program, place, args, &output.map_err(failed_to_start)?)
 }
 
 /// Runs a local app such as an editor, keeping git's prompts for the terminals it opens.
@@ -160,6 +181,18 @@ fn run_captured(program: &'static str, place: Place, args: &[&str]) -> Result<Ou
     command(program, place, args, &[])
         .output()
         .map_err(|source| spawn_error(program, place, source))
+}
+
+fn stdout_of_success(
+    program: &str,
+    place: Place,
+    args: &[&str],
+    output: &Output,
+) -> Result<String> {
+    if !output.status.success() {
+        return Err(failure(program, place, args, output));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn succeeded(program: &str, place: Place, args: &[&str], status: ExitStatus) -> Result<()> {
