@@ -139,9 +139,14 @@ fn files_are_copied_while_the_repo_still_runs() {
 
 #[test]
 fn a_copy_that_fails_warns_once_and_changes_nothing() {
-    let fx = api_with_logs("mkdir -p logs && echo call > logs/a.log; exit 3", &["logs"]);
+    // Ends only once the test has made the copy fail, so the last copy comes after.
+    let fx = api_with_logs(
+        "mkdir -p logs && echo call > logs/a.log; until [ -e go ]; do sleep 0.1; done; exit 3",
+        &["logs"],
+    );
     let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
     fs::write(files(running.logs()), "not a folder").unwrap();
+    fs::write(checkout(&fx, "api").join("go"), "").unwrap();
     let mut seen = Seen::default();
 
     running.wait(|event| seen.record(event));

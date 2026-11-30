@@ -35,6 +35,8 @@ pub(super) struct Place<'a> {
     host: Option<&'a str>,
     /// `None` is where the command happens to start: on another machine, the user's home.
     dir: Option<&'a Path>,
+    /// On another machine, ssh fails instead of asking, even at a terminal.
+    never_ask: bool,
 }
 
 impl<'a> Place<'a> {
@@ -42,6 +44,7 @@ impl<'a> Place<'a> {
         Self {
             host: None,
             dir: None,
+            never_ask: false,
         }
     }
 
@@ -49,6 +52,7 @@ impl<'a> Place<'a> {
         Self {
             host: None,
             dir: Some(dir),
+            never_ask: false,
         }
     }
 
@@ -56,6 +60,7 @@ impl<'a> Place<'a> {
         Self {
             host: Some(host),
             dir: None,
+            never_ask: false,
         }
     }
 
@@ -63,12 +68,21 @@ impl<'a> Place<'a> {
         Self {
             host: location.host(),
             dir: None,
+            never_ask: false,
         }
     }
 
     pub(super) fn in_dir(self, dir: &'a Path) -> Self {
         Self {
             dir: Some(dir),
+            ..self
+        }
+    }
+
+    /// For a thread nobody watches: a question there would wait for ever.
+    pub(super) fn never_asking(self) -> Self {
+        Self {
+            never_ask: true,
             ..self
         }
     }
@@ -229,7 +243,7 @@ fn failed(program: &str, place: Place, args: &[&str], status: ExitStatus, stderr
 /// `ssh_options` are for ssh, when the place is another machine.
 fn command(program: &str, place: Place, args: &[&str], ssh_options: &[&str]) -> Command {
     match place.host {
-        Some(host) => ssh::command(host, ssh_options, program, place.dir, args),
+        Some(host) => ssh::command(host, ssh_options, place.never_ask, program, place.dir, args),
         None => local_command(program, place.dir, args),
     }
 }

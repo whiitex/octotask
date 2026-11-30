@@ -285,7 +285,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-/// A `PATH` with only these programs: a folder of the real `PATH` has the others a test needs.
+/// A `PATH` with only these programs, linked one by one: a folder of the real `PATH` would bring `rsync` too.
 fn path_with_only(env: &Env, programs: &[&str]) -> PathBuf {
     let bin = env.machine_file("only these programs");
     fs::create_dir_all(&bin).unwrap();
@@ -2892,8 +2892,8 @@ fn up_runs_the_commands_of_a_repo_on_the_other_machine_in_its_checkout() {
     assert!(ssh_log.contains("ServerAliveInterval=5"), "{ssh_log}");
 }
 
-#[test]
-fn up_copies_the_log_files_of_a_repo_on_the_other_machine() {
+/// The repo `backend` on the other machine, whose run writes `my logs/a.log`.
+fn env_with_logs_on_the_other_machine() -> Env {
     let env = Env::with_repos(&[]);
     env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
         .assert()
@@ -2910,6 +2910,22 @@ fn up_copies_the_log_files_of_a_repo_on_the_other_machine() {
     .assert()
     .success();
     env.octok(&["branch", "feat/login"]).assert().success();
+    env
+}
+
+/// The ssh options of each call whose remote command has `text`.
+fn ssh_options_of_calls_with(env: &Env, text: &str) -> Vec<String> {
+    let ssh_log = fs::read_to_string(env.machine_file("ssh.log")).unwrap();
+    let calls = ssh_log.split("-o ControlMaster=auto").skip(1);
+    let matching = calls.filter(|call| call.contains(text));
+    matching
+        .map(|call| call.split(" -- ").next().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn up_copies_the_log_files_of_a_repo_on_the_other_machine() {
+    let env = env_with_logs_on_the_other_machine();
 
     env.octok(&["up", "--branch", "feat/login"])
         .assert()
@@ -2924,6 +2940,23 @@ fn up_copies_the_log_files_of_a_repo_on_the_other_machine() {
         .find(|line| line.contains("rsync --server"))
         .unwrap_or_else(|| panic!("no rsync: {ssh_log}"));
     assert!(rsync.contains("-o BatchMode=yes"), "{rsync}");
+}
+
+#[test]
+fn up_at_a_terminal_never_asks_while_copying_the_log_files() {
+    let env = env_with_logs_on_the_other_machine();
+
+    finish(env.terminal(&["up", "--branch", "feat/login"]));
+
+    let listings = ssh_options_of_calls_with(&env, "-newer");
+    assert!(!listings.is_empty());
+    for options in listings {
+        assert!(options.contains("-o BatchMode=yes"), "{options}");
+    }
+    // The start of the run happens before anything runs, where a question can be answered.
+    let marks = ssh_options_of_calls_with(&env, "--absolute-git-dir");
+    assert_eq!(marks.len(), 1);
+    assert!(!marks[0].contains("BatchMode"), "{}", marks[0]);
 }
 
 #[test]

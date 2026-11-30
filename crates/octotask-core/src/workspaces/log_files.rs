@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::adapters::{copy_files, run_script};
+use crate::adapters::{copy_files, run_script, run_script_never_asking};
 use crate::{Location, Result};
 
 /// Empties `octok-logs-since` in the git directory of the checkout `$1`, out of the checkout, and prints its path.
@@ -51,12 +51,12 @@ impl LogFiles {
         })
     }
 
-    /// Copies the files changed since the start.
+    /// Copies the files changed since the start. It never asks: it runs from a thread nobody watches.
     pub(crate) fn copy(&self) -> Result<()> {
         let checkout = self.checkout.to_string_lossy();
         let mut args = vec![checkout.as_ref(), self.marker.as_str()];
         args.extend(self.paths.iter().map(String::as_str));
-        let changed = run_script(&self.location, "list logs", CHANGED, &args)?;
+        let changed = run_script_never_asking(&self.location, "list logs", CHANGED, &args)?;
         copy_files(&self.location, &self.checkout, &changed, &self.to)
     }
 }

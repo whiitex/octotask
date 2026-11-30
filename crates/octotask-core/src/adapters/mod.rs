@@ -15,6 +15,8 @@ pub(crate) use files::Files;
 pub use gh::{Gh, PullRequest};
 pub use git::{Commit, Git, OriginBranches, origin_ref};
 pub use rsync::{copy_files, require_rsync};
-pub(crate) use shell::{Commands, Lifeline, Supervised, run_script, supervise};
+pub(crate) use shell::{
+    Commands, Lifeline, Supervised, run_script, run_script_never_asking, supervise,
+};
 pub use ssh::{Ssh, SshSettings, resolve_location};
 pub use ssh_config::ssh_config_hosts;

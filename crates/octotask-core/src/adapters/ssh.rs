@@ -33,6 +33,9 @@ const KEYCHAIN: [&str; 4] = ["-o", "IgnoreUnknown=UseKeychain", "-o", "UseKeycha
 pub(super) const KEEP_ALIVE: [&str; 4] =
     ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"];
 
+/// Makes ssh fail instead of asking for a passphrase or the approval of a host key.
+const BATCH_MODE: [&str; 2] = ["-o", "BatchMode=yes"];
+
 /// Whether ssh must fail instead of asking, even at a terminal.
 static NEVER_ASK: AtomicBool = AtomicBool::new(false);
 
@@ -155,15 +158,16 @@ pub fn resolve_location(input: &str) -> Result<Location> {
 pub(super) fn command(
     host: &str,
     options: &[&str],
+    never_ask: bool,
     program: &str,
     dir: Option<&Path>,
     args: &[&str],
 ) -> Command {
     let mut command = Command::new(PROGRAM);
     command.args(own_options()).args(options);
-    if NEVER_ASK.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
+    if never_ask || NEVER_ASK.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
         // Nobody is there to type a passphrase or accept a host key: fail instead of waiting.
-        command.args(["-o", "BatchMode=yes"]);
+        command.args(BATCH_MODE);
     }
     command
         .arg("--")
@@ -178,7 +182,7 @@ pub(super) fn rsync_shell() -> String {
     let mut words = vec![PROGRAM];
     words.extend(own_options());
     words.extend(KEEP_ALIVE);
-    words.extend(["-o", "BatchMode=yes"]);
+    words.extend(BATCH_MODE);
     words.join(" ")
 }
 

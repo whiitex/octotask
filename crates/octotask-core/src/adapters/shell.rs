@@ -168,9 +168,23 @@ pub(crate) fn run_script(
     script: &str,
     args: &[&str],
 ) -> Result<String> {
+    script_at(Place::machine(location), name, script, args)
+}
+
+/// Like `run_script`, failing instead of asking for a passphrase: for a thread nobody watches.
+pub(crate) fn run_script_never_asking(
+    location: &Location,
+    name: &'static str,
+    script: &str,
+    args: &[&str],
+) -> Result<String> {
+    script_at(Place::machine(location).never_asking(), name, script, args)
+}
+
+fn script_at(place: Place, name: &'static str, script: &str, args: &[&str]) -> Result<String> {
     let mut all = vec!["-c", script, "sh"];
     all.extend(args);
-    run_checked("sh", Place::machine(location), &all).map_err(|error| match error {
+    run_checked("sh", place, &all).map_err(|error| match error {
         Error::CommandFailed {
             dir,
             status,
