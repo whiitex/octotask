@@ -1,4 +1,5 @@
 use std::fs::{self, File};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -124,6 +125,21 @@ fn a_single_file_and_a_path_with_a_space_or_a_dash_are_copied() {
     assert_eq!(read(&files(&run).join("my logs/m.log")), "mine\n");
     assert_eq!(read(&files(&run).join("-odd")), "odd\n");
     assert!(!files(&run).join("other.log").exists());
+}
+
+#[test]
+fn a_log_path_that_is_a_symbolic_link_is_followed() {
+    let fx = api_with_logs("echo call > logs/a.log", &["logs"]);
+    let outside = fx.tmp.path().join("outside logs");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, checkout(&fx, "api").join("logs")).unwrap();
+
+    let (run, seen) = run(&fx);
+
+    assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
+    assert_eq!(read(&files(&run).join("logs/a.log")), "call\n");
+    let copied_logs = fs::symlink_metadata(files(&run).join("logs")).unwrap();
+    assert!(copied_logs.is_dir());
 }
 
 #[test]

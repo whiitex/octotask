@@ -24,9 +24,9 @@ cd "$1" || exit
 marker=$2
 shift 2
 for path in "$@"; do
-    # The `./` keeps a path that starts with `-` from being an option.
+    # The `./` keeps a path that starts with `-` from being an option; `-H` follows a path that is a link.
     [ -e "./$path" ] || continue
-    find "./$path" -type f -newer "$marker" || exit
+    find -H "./$path" -type f -newer "$marker" || exit
 done
 "#;
 
