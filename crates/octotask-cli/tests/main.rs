@@ -39,6 +39,8 @@ impl Env {
         install(&bin, "gh");
         install_as(&bin, "editor", "code");
         install_as(&bin, "editor", "cursor");
+        install(&bin, "wezterm");
+        install(&bin, "osascript");
         env
     }
 
@@ -169,6 +171,11 @@ impl Env {
             .env("FAKE_GH_DIR", self.machine_file("pull requests"))
             .env("FAKE_EDITOR_LOG", self.machine_file("editor.log"))
             .env("FAKE_EDITOR_ENV_LOG", self.machine_file("editor env.log"))
+            .env("FAKE_WEZTERM_LOG", self.machine_file("wezterm.log"))
+            .env("FAKE_OSASCRIPT_LOG", self.machine_file("osascript.log"))
+            // Not the terminal of whoever runs the tests, where `octok up` would open panes.
+            .env_remove("WEZTERM_PANE")
+            .env_remove("TERM_PROGRAM")
             .args(args);
         cmd
     }
@@ -202,6 +209,23 @@ impl Env {
         let mut octok = self.octok(args);
         octok.env("HOME", self.terminal_home());
         spawn_command(octok, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+    }
+
+    /// Runs `octok` at a terminal with `vars`, such as the ones of a terminal that opens panes.
+    fn terminal_with(&self, vars: &[(&str, &str)], args: &[&str]) -> PtySession {
+        let mut octok = self.octok(args);
+        octok
+            .env("HOME", self.terminal_home())
+            .envs(vars.iter().copied());
+        spawn_command(octok, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+    }
+
+    /// The calls of the fake terminal program that logs to `name`, each split on its tabs.
+    fn terminal_calls(&self, name: &str) -> Vec<Vec<String>> {
+        let log = fs::read_to_string(self.machine_file(name)).unwrap_or_default();
+        log.lines()
+            .map(|line| line.split('\t').map(str::to_string).collect())
+            .collect()
     }
 
     /// Home of the user at the terminal, so the tests never read the real `~/.ssh/config`.
@@ -3227,6 +3251,239 @@ fn up_without_rsync_starts_nothing_when_a_repo_has_logs() {
     let checkout = env.workspace_dir("feat-login").join("frontend");
     assert!(!checkout.join("started").exists());
     assert!(!env.dir.path().join("logs").exists());
+}
+
+const IN_WEZTERM: &[(&str, &str)] = &[("WEZTERM_PANE", "7")];
+
+/// The workspace `feat-login` with `frontend`, which prints and ends with `frontend_exit`,
+/// and `backend`, aliased `api`, which prints and ends well.
+fn env_with_two_printing_repos(frontend_exit: u8) -> Env {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    let frontend_run = format!("echo from-frontend; exit {frontend_exit}");
+    env.octok(&["repo", "set", "frontend", "--run", &frontend_run])
+        .assert()
+        .success();
+    env.octok(&[
+        "repo",
+        "set",
+        "backend",
+        "--alias",
+        "api",
+        "--run",
+        "echo from-backend",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env
+}
+
+/// Waits for `octok` to end and returns its exit code and what it printed.
+fn finish_with_code(mut terminal: PtySession) -> (i32, String) {
+    let printed = terminal.exp_eof().unwrap();
+    match terminal.process().wait().unwrap() {
+        WaitStatus::Exited(_, code) => (code, printed),
+        status => panic!("{status:?}: {printed}"),
+    }
+}
+
+/// The calls of the fake `wezterm`, each as its first words joined by spaces.
+fn wezterm_heads(env: &Env, words: usize) -> Vec<String> {
+    let calls = env.terminal_calls("wezterm.log");
+    let heads = calls
+        .iter()
+        .map(|call| call[..words.min(call.len())].join(" "));
+    heads.collect()
+}
+
+#[test]
+fn up_in_wezterm_opens_a_pane_per_repo_and_keeps_their_output_out_of_this_one() {
+    let env = env_with_two_printing_repos(0);
+
+    let (code, printed) =
+        finish_with_code(env.terminal_with(IN_WEZTERM, &["up", "--branch", "feat/login"]));
+
+    assert_eq!(code, 0, "{printed}");
+    assert!(printed.contains("logs: "), "{printed}");
+    assert!(
+        printed.contains("frontend | ended (exit status: 0)"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("api      | ended (exit status: 0)"),
+        "{printed}"
+    );
+    assert!(!printed.contains("from-"), "{printed}");
+    let run = last_run_dir(&env);
+    let calls = env.terminal_calls("wezterm.log");
+    assert_eq!(calls.len(), 5, "{calls:?}");
+    for (call, (title, key)) in calls
+        .iter()
+        .zip([("frontend", "frontend"), ("api", "backend")])
+    {
+        let terminal_log = run.join("repos").join(key).join("terminal.log");
+        let tail = [
+            "tail",
+            "-n",
+            "+1",
+            "-f",
+            &terminal_log.display().to_string(),
+        ]
+        .map(String::from);
+        assert!(call.ends_with(&tail), "{call:?}");
+        assert_eq!(call[call.len() - 6], title, "{call:?}");
+    }
+    assert_eq!(
+        wezterm_heads(&env, 4)[2..],
+        [
+            "cli activate-pane --pane-id 7",
+            "cli kill-pane --pane-id 101",
+            "cli kill-pane --pane-id 102",
+        ]
+    );
+}
+
+#[test]
+fn up_in_wezterm_leaves_the_pane_of_a_failed_repo_open() {
+    let env = env_with_two_printing_repos(3);
+
+    let (code, printed) =
+        finish_with_code(env.terminal_with(IN_WEZTERM, &["up", "--branch", "feat/login"]));
+
+    assert_eq!(code, 1, "{printed}");
+    let kills: Vec<String> = wezterm_heads(&env, 4)
+        .into_iter()
+        .filter(|call| call.contains("kill-pane"))
+        .collect();
+    // `frontend` failed in pane 101; `backend` ended well in pane 102.
+    assert_eq!(kills, ["cli kill-pane --pane-id 102"]);
+}
+
+#[test]
+fn up_in_wezterm_closes_every_pane_after_ctrl_c() {
+    let sleeping = Sleeping::here();
+
+    let mut terminal = sleeping
+        .env
+        .terminal_with(IN_WEZTERM, &["up", "--branch", "feat/login"]);
+    terminal.exp_string("logs: ").unwrap();
+    while !sleeping.pid_file.exists() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    terminal.send_control('c').unwrap();
+    let (code, printed) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{printed}");
+    assert!(printed.contains("frontend | stopped"), "{printed}");
+    assert!(!printed.contains("ready"), "{printed}");
+    assert_eq!(
+        wezterm_heads(&sleeping.env, 4)[1..],
+        [
+            "cli activate-pane --pane-id 7",
+            "cli kill-pane --pane-id 101"
+        ]
+    );
+    sleeping.assert_stopped();
+}
+
+#[test]
+fn up_inline_opens_no_pane() {
+    let env = env_with_two_printing_repos(0);
+
+    let (code, printed) = finish_with_code(
+        env.terminal_with(IN_WEZTERM, &["up", "--branch", "feat/login", "--inline"]),
+    );
+
+    assert_eq!(code, 0, "{printed}");
+    assert!(printed.contains("frontend | from-frontend"), "{printed}");
+    assert!(env.terminal_calls("wezterm.log").is_empty());
+}
+
+#[test]
+fn up_without_a_terminal_or_with_json_opens_no_pane() {
+    let env = env_with_two_printing_repos(0);
+
+    env.octok(&["up", "--branch", "feat/login"])
+        .env("WEZTERM_PANE", "7")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("frontend | from-frontend"));
+    let (code, printed) = finish_with_code(
+        env.terminal_with(IN_WEZTERM, &["--json", "up", "--branch", "feat/login"]),
+    );
+
+    assert_eq!(code, 0, "{printed}");
+    assert!(printed.contains(r#""line":"from-frontend""#), "{printed}");
+    assert!(env.terminal_calls("wezterm.log").is_empty());
+}
+
+#[test]
+fn up_falls_back_to_the_merged_output_when_a_pane_cannot_be_opened() {
+    let env = env_with_two_printing_repos(3);
+
+    let (code, printed) = finish_with_code(env.terminal_with(
+        &[("WEZTERM_PANE", "7"), ("FAKE_WEZTERM_FAIL_AT", "2")],
+        &["up", "--branch", "feat/login"],
+    ));
+
+    assert_eq!(code, 1, "{printed}");
+    assert!(
+        printed.contains("warning: cannot open a pane per repo: "),
+        "{printed}"
+    );
+    assert!(printed.contains("cannot split"), "{printed}");
+    assert!(printed.contains("frontend | from-frontend"), "{printed}");
+    assert!(printed.contains("api      | from-backend"), "{printed}");
+    assert_eq!(
+        wezterm_heads(&env, 4)[2..],
+        ["cli kill-pane --pane-id 101"],
+        "the pane opened before is closed"
+    );
+}
+
+#[test]
+fn up_in_wezterm_without_the_wezterm_binary_warns_and_goes_on() {
+    let env = env_with_two_printing_repos(0);
+    let real_path = env::var_os("PATH").unwrap_or_default();
+    let dirs = env::split_paths(&real_path).filter(|dir| !dir.join("wezterm").exists());
+    let path = env::join_paths(dirs).unwrap().into_string().unwrap();
+
+    let (code, printed) = finish_with_code(env.terminal_with(
+        &[("WEZTERM_PANE", "7"), ("PATH", &path)],
+        &["up", "--branch", "feat/login"],
+    ));
+
+    assert_eq!(code, 0, "{printed}");
+    assert!(
+        printed.contains("warning: cannot open a pane per repo: `wezterm` not found"),
+        "{printed}"
+    );
+    assert!(printed.contains("frontend | from-frontend"), "{printed}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn up_in_ghostty_opens_a_pane_per_repo_from_the_terminal_it_runs_in() {
+    let env = env_with_two_printing_repos(0);
+
+    let (code, printed) = finish_with_code(env.terminal_with(
+        &[("TERM_PROGRAM", "ghostty")],
+        &["up", "--branch", "feat/login"],
+    ));
+
+    assert_eq!(code, 0, "{printed}");
+    assert!(!printed.contains("from-"), "{printed}");
+    let calls = env.terminal_calls("osascript.log");
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[0][0], "split");
+    assert!(calls[0][1].starts_with("/dev/tty"), "{calls:?}");
+    let terminal_log = last_run_dir(&env).join("repos/backend/terminal.log");
+    assert!(
+        calls[0][3].ends_with(&format!("tail -n +1 -f {}", terminal_log.display())),
+        "{calls:?}"
+    );
+    assert_eq!(calls[1], ["close", "201"]);
+    assert_eq!(calls[2], ["close", "202"]);
 }
 
 #[test]

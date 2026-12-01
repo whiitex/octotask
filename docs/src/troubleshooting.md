@@ -176,6 +176,8 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 ``warning: <path>: <reason>`` during `octok up` says that a write to the run folder failed: the commands go on, and [Logs](commands/logs.md) says what is saved.
 ``warning: cannot copy the logs of `<repo>`: <error>`` says that a copy of the [log files](commands/logs.md#rules) failed: the commands go on, and the next copy tries again.
 For a repository on another machine, check that `rsync` is installed there.
+``warning: cannot open a pane per repo: <error>`` says that WezTerm or Ghostty refused a pane: `wezterm` is not installed where `octok up` runs, as over ssh, or macOS did not let the app you run `octok` from control Ghostty, which you allow in System Settings > Privacy & Security > Automation.
+The output stays in one stream, and `--inline` asks for that without the warning (see [Running](commands/up.md#rules)).
 See [Running](commands/up.md) for the exit codes.
 
 ```console

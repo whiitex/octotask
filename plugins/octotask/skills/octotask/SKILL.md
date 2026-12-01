@@ -177,6 +177,7 @@ A repository is named by its `key` or its `alias` wherever a command takes one.
 Each line is one JSON document.
 The first one says whether anything started: it has an `event` `started`, or an `error` when nothing could start.
 Then comes `output` for every line a repository prints, and `exited` when one ends, with its `outcome`.
+With `--json`, or when stdout is not a terminal, `octok up` never opens the panes it opens for a person in WezTerm or Ghostty.
 Every run is saved on this machine, in the folder `logs` of `started`.
 After a failure, read `octok logs --branch <branch> --json` first: `repos[].outcome` says how each repository ended, and `repos[].terminal` is the file of what it printed.
 `repos[].files` is the folder of the copies of the log files the code of the repository wrote, under the same paths as in the checkout, or `null` when it has no `logs`.

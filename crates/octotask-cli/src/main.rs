@@ -12,13 +12,13 @@ use std::thread;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
-    Editor, Error, Gh, Home, Location, NewRepo, NewWorkspace, OriginBranches, Project, Registry,
-    RepoChanges, Result, Ssh, Stopper, WorkspaceRepoChanges, check_remote_branch,
-    checkout_workspace, create_workspace, dev_changes, fetch_repos, find_run, locate_workspace,
-    open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
-    remove_workspace_and_logs, resolve_location, review_workspace, save_dev_changes,
-    set_project_location, start_workspace, status, unregister_repo, update_repo,
-    update_workspace_repo, workspace_name,
+    Editor, Error, Gh, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
+    Project, Registry, RepoChanges, Result, Running, Ssh, Stopper, Terminal, UpEvent,
+    WorkspaceRepoChanges, check_remote_branch, checkout_workspace, create_workspace, dev_changes,
+    fetch_repos, find_run, locate_workspace, open_panes, open_workspace, pull_workspace,
+    register_repo, remove_project, remove_workspace, remove_workspace_and_logs, resolve_location,
+    review_workspace, save_dev_changes, set_project_location, start_workspace, status,
+    unregister_repo, update_repo, update_workspace_repo, workspace_name,
 };
 use serde_json::json;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -119,14 +119,18 @@ enum Command {
     },
     /// Start the repos of a workspace, each with its `run` command, until Ctrl-C
     ///
-    /// Every line a repo prints is shown with the name of the repo in front. A repo
-    /// without a `run` command is not started.
+    /// In WezTerm and Ghostty each repo is shown in a pane of its own. Elsewhere every line
+    /// a repo prints is shown with the name of the repo in front. A repo without a `run`
+    /// command is not started.
     Up {
         /// Keys or aliases of the repos to start (defaults to every repo with a `run` command)
         repos: Vec<String>,
         /// Branch of the workspace (defaults to the workspace of the current directory)
         #[arg(short, long)]
         branch: Option<String>,
+        /// Show the output of every repo here, also in a terminal where octok opens a pane per repo
+        #[arg(long)]
+        inline: bool,
     },
     /// Show the last run of a workspace: how each repo ended and where its output is
     Logs {
@@ -605,8 +609,19 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             let saved = dev_changes(registry.home(), &project, &as_strs(&repos))?;
             print_dev_changes(out, &project, &saved, true);
         }
-        Command::Up { repos, branch } => {
-            return up(&registry, explicit_project, branch.as_deref(), &repos, out);
+        Command::Up {
+            repos,
+            branch,
+            inline,
+        } => {
+            return up(
+                &registry,
+                explicit_project,
+                branch.as_deref(),
+                &repos,
+                inline,
+                out,
+            );
         }
         Command::Logs { repo, branch, run } => {
             logs(
@@ -1069,11 +1084,13 @@ fn pull(
 /// Stays attached until every command has ended. Ctrl-C stops them all.
 ///
 /// With `--json` every event is a document on its own line, after one that says what started.
+/// With panes, this terminal shows only what octok says about the repos.
 fn up(
     registry: &Registry,
     explicit_project: Option<&str>,
     branch: Option<&str>,
     repos: &[String],
+    inline: bool,
     out: Output,
 ) -> Result<ExitCode> {
     let usage = "octok up --branch <branch>";
@@ -1082,6 +1099,13 @@ fn up(
     let running = start_workspace(registry.home(), &project, &workspace, &as_strs(repos))?;
     let interrupted = stop_on_signal(running.stopper());
     let labels = running.labels();
+    // First, so the lines below are printed at the width the panes leave: WezTerm loses text
+    // when it rewraps the lines of a pane that shrinks.
+    let panes = if inline {
+        None
+    } else {
+        open_panes_here(&running, out)
+    };
     let started = json!({
         "event": "started",
         "project": project_name,
@@ -1092,16 +1116,52 @@ fn up(
     out.result(&started, |_| {
         eprintln!("logs: {}", running.logs().display())
     });
+    let mut failed = Vec::new();
     let all_succeeded = running.wait(|event| {
-        out.result(&event, |event| print_up_event(&labels, *event));
+        if let UpEvent::Exited {
+            repo,
+            outcome: Outcome::Failed,
+            ..
+        } = event
+        {
+            failed.push(repo.to_string());
+        }
+        if panes.is_none() || !matches!(event, UpEvent::Output { .. }) {
+            out.result(&event, |event| print_up_event(&labels, *event));
+        }
     });
-    Ok(if interrupted.load(Ordering::SeqCst) {
+    let interrupted = interrupted.load(Ordering::SeqCst);
+    if let Some(panes) = panes {
+        // After a stop nothing is left to read: the panes of the failed repos stay only otherwise.
+        let keep_open: Vec<&str> = match interrupted {
+            true => Vec::new(),
+            false => failed.iter().map(String::as_str).collect(),
+        };
+        panes.close(&keep_open);
+    }
+    Ok(if interrupted {
         ExitCode::from(INTERRUPTED)
     } else if all_succeeded {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// A pane per repo, when octok shows text in a terminal that can open them.
+/// When one cannot be opened, a warning says why and the output stays merged here.
+fn open_panes_here(running: &Running, out: Output) -> Option<Panes> {
+    if !out.shows_text_at_terminal() {
+        return None;
+    }
+    let terminal = Terminal::detect()?;
+    match open_panes(terminal, running) {
+        Ok(panes) => Some(panes),
+        Err(error) => {
+            eprintln!("warning: cannot open a pane per repo: {error}");
+            None
+        }
+    }
 }
 
 /// Shows the run `run` of the workspace, or its last one; with `repo`, what that repo printed.

@@ -27,6 +27,7 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
   It is on the machine that runs `octok up`, also for a repository on [another machine](locations.md).
 - **Files:** `run.json` is the summary of the run, and `run.lock` is held while it runs.
   `repos/<repo key>/terminal.log` is what the repository printed, as it is, with the `$ <command>` lines and a last line that says how it ended.
+  A pane of [`octok up`](up.md#rules) shows this file.
   `timeline.log` has every line of every repository in the order they came, as `HH:MM:SS.mmm <repo> | <line>`.
   `repos/<repo key>/files/` holds the copies of the log files of the repository.
 - **Log files:** for each `--log` path of a repository, `octok up` copies the files changed there since the run started to `repos/<repo key>/files/`, under the same path as in the checkout.

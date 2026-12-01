@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stands in for `wezterm` in the tests.
+# It logs one line per call to `$FAKE_WEZTERM_LOG`: each argument, separated by tabs.
+# `cli split-pane` prints the id of a new pane, counting from 101, and fails with
+# `cannot split` when it is the split number `$FAKE_WEZTERM_FAIL_AT`.
+log=${FAKE_WEZTERM_LOG:?}
+splits=$(cat "$log" 2>/dev/null | grep -c "^cli	split-pane")
+{ printf '%s' "$1"; shift; printf '\t%s' "$@"; printf '\n'; } >> "$log"
+
+case $(sed -n '$p' "$log") in
+    "cli	split-pane"*)
+        if [ "$((splits + 1))" = "$FAKE_WEZTERM_FAIL_AT" ]; then
+            echo "cannot split" >&2
+            exit 1
+        fi
+        echo "$((splits + 101))"
+        ;;
+esac

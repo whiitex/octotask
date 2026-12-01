@@ -217,7 +217,7 @@ fn remote_command_line(program: &str, dir: Option<&Path>, args: &[&str]) -> Stri
         .join(" ")
 }
 
-fn shell_quote(word: &str) -> String {
+pub(super) fn shell_quote(word: &str) -> String {
     if !word.is_empty() && word.chars().all(is_plain) {
         word.to_string()
     } else {

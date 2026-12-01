@@ -1,6 +1,6 @@
 # Running
 
-How `octok up` starts the repositories of a workspace together, shows their output in one stream and stops them all with `Ctrl-C`.
+How `octok up` starts the repositories of a workspace together, shows their output in a pane per repository in WezTerm and Ghostty or in one stream elsewhere, and stops them all with `Ctrl-C`.
 
 ## How to use it
 
@@ -9,6 +9,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
    Another repository reads them with a template: `--env 'API_URL=http://localhost:{{ repos.backend.env.PORT }}'`.
 3. Give one workspace its own command or value with `--branch <branch>`, for example a different port.
 4. Start the workspace with `octok up`, from any folder inside it, or with `octok up --branch <branch>` from anywhere.
+   In WezTerm and Ghostty each repository opens in a pane of its own, on the right.
 5. Stop everything with `Ctrl-C`, on every machine.
 6. See how each repository ended, and what it printed, with [`octok logs`](logs.md).
 
@@ -22,6 +23,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 | `octok repo set <repo> --log <path>` | Declares a log path: see [Repositories](repo.md). |
 | `... --branch <branch>` | Applies `--run`, `--no-run`, `--env` or `--no-env` to the workspace of that branch only, even before it exists. |
 | `octok up [<repo>...] [-b <branch>]` | Starts the named repositories, or every one with a run command. |
+| `octok up --inline` | Shows the output of every repository in one stream, also in WezTerm and Ghostty. |
 
 ## Rules
 
@@ -35,9 +37,15 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 - **Nothing starts unless all can:** a named repository without a run command, a missing checkout or an undefined value stops `octok up` before anything starts.
 - **Setup** runs before the run command until it succeeds once in a checkout, and again when its text changes.
   A failed setup skips that repository only.
-- **Output:** each line has the repository in front, on stdout.
+- **Output:** without panes, each line has the repository in front, on stdout.
   `octok`'s own lines, such as `stopping...` and how each repository ended, go to stderr.
   `--json` prints one event per line: see [JSON output](../agents/json-output.md#octok-up).
+- **Panes:** in WezTerm and Ghostty on macOS, when stdout is a terminal and without `--json` or `--inline`, each repository opens in a pane titled with its alias or key.
+  The panes form one column on the right of the pane `octok up` runs in, in equal heights, and the focus stays where it was.
+  That pane then shows only `octok`'s own lines.
+  A pane follows the `terminal.log` of its repository, so its commands do not run in it: closing a pane stops nothing, and the output has no colors when a program colors only a terminal.
+  After a stop every pane closes; when the commands end by themselves, only the panes of the repositories that failed stay open, until `Ctrl-C` in them (in Ghostty, then any key).
+  If a pane cannot be opened, a `warning:` line says why and the output stays in one stream.
 - **Logs:** every run is saved on this machine, and `octok up` first prints `logs: <run folder>` on stderr.
   [`octok logs`](logs.md) reads the run folder.
   The files under the `--log` paths of a repository are copied there too: see [Logs](logs.md#rules).
@@ -131,6 +139,23 @@ A repository that ends by itself or fails its setup, and one still running 10 se
 ```text
 backend  | ended (exit status: 1)
 backend  | killed: it was still running 10 seconds after the stop
+```
+
+## Example: a run in WezTerm
+
+The two repositories have their own panes, and the pane `octok up` runs in shows how they end:
+
+```text
++---------------------------+------------------------------------------+
+| $ octok up -b feat/cart   | frontend                                 |
+| logs: /Users/you/.octotas | $ npm run dev -- --port 3000             |
+| k/logs/shop/feat-cart/202 | Local: http://localhost:3000/            |
+| 61129-153012              |                                          |
+| ^Cstopping...             +------------------------------------------+
+| backend  | stopped        | backend                                  |
+| frontend | stopped        | $ uv run main.py                         |
+|                           | Uvicorn running on http://0.0.0.0:9006   |
++---------------------------+------------------------------------------+
 ```
 
 ## Example: what is refused
