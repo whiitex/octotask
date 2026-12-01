@@ -1834,6 +1834,391 @@ fn a_workspace_can_live_whole_on_one_machine() {
 }
 
 #[test]
+fn a_repo_of_a_new_workspace_can_live_on_another_machine() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    let here = env.workspace_dir("feat-split");
+    let there = env.machine_root().join("workspaces/deeptree/feat-split");
+    let remote_cache = env.machine_root().join("cache/deeptree/backend.git");
+
+    env.octok(&["branch", "feat/split", "--location", "backend=vm"])
+        .assert()
+        .success()
+        .stdout(format!("{}\n", here.display()));
+
+    let branch = ["branch", "--show-current"];
+    assert_eq!(git(&here.join("frontend"), &branch), "feat/split");
+    assert_eq!(git(&there.join("backend"), &branch), "feat/split");
+    assert!(!here.join("backend").exists());
+    let project_file = env.read("projects/deeptree.yaml");
+    let saved = "workspaces:\n  feat-split:\n    repos:\n      backend:\n        location: ";
+    assert!(project_file.contains(saved), "{project_file}");
+    let status = env.json(&["status", "--json"]);
+    let checkouts = status["workspaces"][0]["checkouts"].as_array().unwrap();
+    assert_eq!(checkouts.len(), 2);
+    assert_eq!(
+        checkouts[1]["path"],
+        format!("vm:{}", there.join("backend").display()).as_str()
+    );
+
+    env.octok(&["rm", "feat/split"]).assert().success();
+    assert!(!there.exists());
+    assert!(!remote_cache.exists());
+    let project_file = env.read("projects/deeptree.yaml");
+    assert!(!project_file.contains("workspaces"), "{project_file}");
+}
+
+#[test]
+fn a_repo_of_another_machine_can_live_here_for_one_workspace() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
+        .assert()
+        .success();
+    let here = env.workspace_dir("feat-here");
+    let local_cache = env.dir.path().join("cache/deeptree/backend.git");
+
+    env.octok(&["branch", "feat/here", "--location", "backend=local"])
+        .assert()
+        .success()
+        .stdout(format!("{}\n", here.display()));
+
+    let branch = ["branch", "--show-current"];
+    assert_eq!(git(&here.join("backend"), &branch), "feat/here");
+    assert!(local_cache.is_dir());
+    env.octok(&["rm", "feat/here"]).assert().success();
+    assert!(!local_cache.exists());
+    assert!(
+        env.machine_root()
+            .join("cache/deeptree/backend.git")
+            .is_dir()
+    );
+}
+
+#[test]
+fn a_whole_location_and_a_repo_location_combine() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    env.octok(&["repo", "set", "frontend", "--alias", "fe"])
+        .assert()
+        .success();
+    let here = env.workspace_dir("feat-mix");
+    let there = env.machine_root().join("workspaces/deeptree/feat-mix");
+
+    let args = [
+        "checkout",
+        "-b",
+        "feat/mix",
+        "--location",
+        "vm",
+        "--location",
+        "fe=local",
+    ];
+    env.octok(&args).assert().success();
+
+    let branch = ["branch", "--show-current"];
+    assert_eq!(git(&here.join("frontend"), &branch), "feat/mix");
+    assert_eq!(git(&there.join("backend"), &branch), "feat/mix");
+    assert!(!there.join("frontend").exists());
+}
+
+#[test]
+fn a_location_given_twice_is_refused() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+
+    let twice = ["--location", "backend=local", "--location", "backend=vm"];
+    env.octok(&[&["branch", "feat/x"][..], &twice].concat())
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "`backend` is given more than one location",
+        ));
+    let twice = ["--location", "vm", "--location", "local"];
+    env.octok(&[&["branch", "feat/x"][..], &twice].concat())
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "the workspace is given more than one location",
+        ));
+    let twice = [
+        "--location",
+        "backend=local",
+        "--location",
+        "backend=vm",
+        "--json",
+    ];
+    let (code, document) = env.document(&[&["branch", "feat/x"][..], &twice].concat());
+    assert_eq!(code, Some(2));
+    assert_eq!(document["error"]["code"], "location_given_twice");
+    assert_eq!(document["error"]["repo"], "backend");
+
+    assert!(!env.workspace_dir("feat-x").exists());
+    assert!(!env.read("projects/deeptree.yaml").contains("workspaces"));
+    assert!(!env.machine_file("ssh.log").exists());
+}
+
+#[test]
+fn a_location_of_an_unknown_repo_is_refused() {
+    let env = Env::with_repos(&["frontend"]);
+
+    env.octok(&["branch", "feat/x", "--location", "nope=vm"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("nope"));
+
+    assert!(!env.workspace_dir("feat-x").exists());
+}
+
+#[test]
+fn a_repo_location_that_moves_an_existing_workspace_is_refused() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    env.octok(&["branch", "feat/x"]).assert().success();
+
+    env.octok(&["checkout", "feat/x", "--location", "backend=vm"])
+        .assert()
+        .code(5)
+        .stderr(predicate::str::contains(
+            "workspace `feat-x` already exists",
+        ));
+    env.octok(&["checkout", "feat/x", "--location", "backend=local"])
+        .assert()
+        .success();
+
+    assert!(!env.read("projects/deeptree.yaml").contains("workspaces"));
+}
+
+#[test]
+fn two_workspaces_share_a_clone_on_another_machine() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    let remote_cache = env.machine_root().join("cache/deeptree/backend.git");
+    for branch in ["feat/one", "feat/two"] {
+        env.octok(&["branch", branch, "--location", "backend=vm"])
+            .assert()
+            .success();
+    }
+
+    env.octok(&["rm", "feat/one"]).assert().success();
+    assert!(remote_cache.is_dir());
+    env.octok(&["rm", "feat/two"]).assert().success();
+    assert!(!remote_cache.exists());
+}
+
+#[test]
+fn pr_review_puts_a_repo_on_another_machine() {
+    let env = Env::with_a_pull_request();
+    let there = env.machine_root().join("workspaces/deeptree/pr-backend-12");
+
+    env.octok(&[
+        "pr",
+        "review",
+        "--pr",
+        "backend=12",
+        "--location",
+        "backend=vm",
+    ])
+    .assert()
+    .success();
+
+    let branch = ["branch", "--show-current"];
+    assert_eq!(git(&there.join("backend"), &branch), "feat/login");
+    assert!(env.workspace_dir("pr-backend-12").join("frontend").is_dir());
+}
+
+/// A project whose frontend lives here and whose backend, aliased `api`, lives on `vm`.
+fn env_across_machines() -> Env {
+    let env = Env::with_repos(&["frontend"]);
+    let url = env.remote("backend");
+    env.octok(&["repo", "add", &url, "--alias", "api", "--location", "vm"])
+        .assert()
+        .success();
+    env
+}
+
+#[test]
+fn branch_at_a_terminal_asks_where_each_repo_lives_when_they_span_machines() {
+    let env = env_across_machines();
+    let here = env.workspace_dir("feat-x");
+
+    let mut terminal = env.terminal(&["branch", "feat/x"]);
+    terminal
+        .exp_string(&format!(
+            "Repos of `feat-x`:\r\n  frontend       local\r\n  backend (api)  {}\r\n",
+            env.machine_location("vm")
+        ))
+        .unwrap();
+    answer(
+        &mut terminal,
+        "Move repos (e.g. api=local) [none]: ",
+        " api=local ",
+    );
+    finish(terminal);
+
+    let branch = ["branch", "--show-current"];
+    assert_eq!(git(&here.join("frontend"), &branch), "feat/x");
+    assert_eq!(git(&here.join("backend"), &branch), "feat/x");
+    let project_file = env.read("projects/deeptree.yaml");
+    assert!(
+        project_file.contains("feat-x:\n    repos:\n      backend:\n        location: local\n"),
+        "{project_file}"
+    );
+}
+
+#[test]
+fn branch_at_a_terminal_keeps_the_inherited_locations_on_enter() {
+    let env = env_across_machines();
+
+    let mut terminal = env.terminal(&["branch", "feat/x"]);
+    answer(&mut terminal, "Move repos (e.g. api=local) [none]: ", "");
+    finish(terminal);
+
+    let there = env.machine_root().join("workspaces/deeptree/feat-x");
+    assert!(there.join("backend").is_dir());
+    assert!(!env.read("projects/deeptree.yaml").contains("workspaces"));
+}
+
+#[test]
+fn branch_at_a_terminal_asks_again_after_an_answer_it_cannot_use() {
+    let env = env_across_machines();
+
+    let mut terminal = env.terminal(&["branch", "feat/x"]);
+    answer(
+        &mut terminal,
+        "Move repos (e.g. api=local) [none]: ",
+        "nope=local",
+    );
+    terminal
+        .exp_string("repo `nope` is not registered")
+        .unwrap();
+    answer(&mut terminal, "Move repos (e.g. api=local) [none]: ", "");
+    finish(terminal);
+
+    assert!(env.workspace_dir("feat-x").join("frontend").is_dir());
+}
+
+#[test]
+fn branch_at_a_terminal_asks_nothing_when_every_repo_lives_on_one_machine() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+
+    let printed = finish(env.terminal(&["branch", "feat/x"]));
+
+    assert!(!printed.contains("Move repos"), "{printed}");
+    assert!(env.workspace_dir("feat-x").join("backend").is_dir());
+}
+
+#[test]
+fn a_terminal_with_a_location_flag_or_an_existing_workspace_asks_nothing() {
+    let env = env_across_machines();
+
+    let printed = finish(env.terminal(&["branch", "feat/x", "--location", "api=vm"]));
+    assert!(!printed.contains("Move repos"), "{printed}");
+    let printed = finish(env.terminal(&["checkout", "feat/x"]));
+    assert!(!printed.contains("Move repos"), "{printed}");
+}
+
+#[test]
+fn pr_review_at_a_terminal_asks_where_each_repo_lives_after_the_pull_requests() {
+    let env = Env::with_a_pull_request();
+    env.octok(&["repo", "set", "agent", "--location", "vm"])
+        .assert()
+        .success();
+
+    let args = ["pr", "review", "--pr", "backend=12"];
+    let mut terminal = env.terminal(&args);
+    answer(
+        &mut terminal,
+        "Move repos (e.g. agent=local) [none]: ",
+        "backend=vm",
+    );
+    finish(terminal);
+
+    let there = env.machine_root().join("workspaces/deeptree/pr-backend-12");
+    assert!(there.join("backend").is_dir());
+    assert!(there.join("agent").is_dir());
+    assert!(env.workspace_dir("pr-backend-12").join("frontend").is_dir());
+}
+
+#[test]
+fn pr_review_checks_the_locations_before_it_asks_gh() {
+    let env = Env::with_a_pull_request();
+
+    env.octok(&[
+        "pr",
+        "review",
+        "--pr",
+        "backend=99",
+        "--location",
+        "nope=vm",
+    ])
+    .assert()
+    .code(3)
+    .stderr(predicate::str::contains("repo `nope` is not registered"));
+}
+
+#[test]
+fn a_location_that_moves_nothing_is_accepted_on_an_existing_workspace() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    env.octok(&["branch", "feat/x"]).assert().success();
+
+    for args in [
+        &["checkout", "feat/x", "--location", "local"][..],
+        &[
+            "checkout",
+            "feat/x",
+            "--location",
+            "local",
+            "--location",
+            "backend=local",
+        ],
+    ] {
+        env.octok(args).assert().success();
+    }
+
+    assert!(!env.read("projects/deeptree.yaml").contains("workspaces"));
+}
+
+#[test]
+fn unregistering_a_repo_deletes_its_clone_made_for_a_workspace_deleted_by_hand() {
+    let env = Env::with_repos(&["frontend", "backend"]);
+    let remote_cache = env.machine_root().join("cache/deeptree/backend.git");
+    env.octok(&["branch", "feat/x", "--location", "backend=vm"])
+        .assert()
+        .success();
+    fs::remove_dir_all(env.workspace_dir("feat-x")).unwrap();
+    fs::remove_dir_all(env.machine_root().join("workspaces/deeptree/feat-x")).unwrap();
+
+    env.octok(&["repo", "rm", "backend"]).assert().success();
+
+    assert!(!remote_cache.exists());
+}
+
+#[test]
+fn branch_at_a_terminal_reads_none_spaces_and_a_bare_repo_name() {
+    let env = env_across_machines();
+    let question = "Move repos (e.g. api=local) [none]: ";
+
+    let mut terminal = env.terminal(&["branch", "feat/x"]);
+    answer(&mut terminal, question, "api");
+    terminal
+        .exp_string("invalid location `api`: it names a repo: write `<repo>=<location>`")
+        .unwrap();
+    answer(&mut terminal, question, "none");
+    finish(terminal);
+    assert!(!env.read("projects/deeptree.yaml").contains("workspaces"));
+
+    let mut terminal = env.terminal(&["branch", "feat/y"]);
+    answer(&mut terminal, question, "api = local");
+    finish(terminal);
+    assert!(env.workspace_dir("feat-y").join("backend").is_dir());
+}
+
+#[test]
+fn branch_at_a_terminal_checks_the_branch_name_before_asking() {
+    let env = env_across_machines();
+
+    let (code, printed) = finish_with_code(env.terminal(&["branch", "bad name"]));
+
+    assert_eq!(code, 2, "{printed}");
+    assert!(!printed.contains("Move repos"), "{printed}");
+}
+
+#[test]
 fn a_branch_that_fails_forgets_the_location_it_asked_for() {
     let env = Env::new();
     env.octok(&["project", "init", "deeptree", "--base", "main"])

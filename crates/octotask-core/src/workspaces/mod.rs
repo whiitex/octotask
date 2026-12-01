@@ -22,8 +22,8 @@ pub use repos::{
 pub use runs::{Outcome, RepoRun, Run, RunState, RunSummary, find_run};
 pub use up::{Running, Stopper, UpEvent, start_workspace};
 pub use workspace::{
-    Checkout, CheckoutOutcome, NewCheckout, NewWorkspace, PullOutcome, RepoStatus, Status,
-    WorkspaceStatus, checkout_workspace, create_workspace, locate_workspace, pull_workspace,
-    remove_workspace, remove_workspace_and_logs, review_workspace, status, workspace_name,
-    workspace_path,
+    Checkout, CheckoutOutcome, NewCheckout, NewWorkspace, Placement, PullOutcome, RepoStatus,
+    Status, WorkspaceStatus, checkout_workspace, create_workspace, locate_workspace,
+    pull_workspace, remove_workspace, remove_workspace_and_logs, review_workspace, status,
+    workspace_name, workspace_path,
 };

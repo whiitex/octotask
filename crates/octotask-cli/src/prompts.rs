@@ -4,10 +4,11 @@
 use std::io;
 
 use octotask_core::{
-    Location, OriginBranches, Project, PullRequest, Result, Ssh, resolve_location, ssh_config_hosts,
+    Error, Location, OriginBranches, Placement, Project, PullRequest, Result, Ssh,
+    resolve_location, ssh_config_hosts,
 };
 
-use crate::utils::ask;
+use crate::utils::{ask, max_width, placement_from, repo_label};
 
 /// Base branch of a new project when nothing else is chosen.
 pub(crate) const DEFAULT_BASE: &str = "staging";
@@ -103,6 +104,54 @@ pub(crate) fn ask_location(default: &str) -> Result<Option<Location>> {
         }
         Ok(location)
     })
+}
+
+/// Lists where each repo of the new `workspace` would live and asks which ones to move.
+pub(crate) fn ask_placement(project: &Project, workspace: &str) -> Result<Placement> {
+    let labels: Vec<String> = project
+        .repos
+        .iter()
+        .map(|(key, repo)| repo_label(key, repo.alias.as_deref()))
+        .collect();
+    let width = max_width(labels.iter().map(String::as_str));
+    let lines: Vec<String> = project
+        .repos
+        .keys()
+        .zip(&labels)
+        .map(|(key, label)| {
+            let location = project.effective_location(key, Some(workspace));
+            format!("{label:width$}  {location}")
+        })
+        .collect();
+    print_list(&format!("Repos of `{workspace}`:"), &lines, 0);
+    let question = format!(
+        "Move repos (e.g. {}=local)",
+        example_repo(project, workspace)
+    );
+    let placement = ask_until(&question, "none", |answer| {
+        placement_answer(project, answer)
+    })?;
+    Ok(placement.unwrap_or_default())
+}
+
+/// `none` moves nothing, spaces around `=` are dropped, and a bare repo name is refused.
+fn placement_answer(project: &Project, answer: &str) -> Result<Placement> {
+    if answer == "none" {
+        return Ok(Placement::default());
+    }
+    let joined: Vec<&str> = answer.split('=').map(str::trim).collect();
+    let joined = joined.join("=");
+    let values: Vec<&str> = joined.split_whitespace().collect();
+    if let Some(repo) = values
+        .iter()
+        .find(|value| project.resolve_repo(value).is_ok())
+    {
+        return Err(Error::InvalidLocation {
+            value: repo.to_string(),
+            reason: "it names a repo: write `<repo>=<location>`",
+        });
+    }
+    placement_from(project, &values)
 }
 
 /// Asks which pull request or branch of the repo shown as `repo` to review, after listing
@@ -264,6 +313,18 @@ fn ssh_summary(host: &str) -> Result<String> {
         "ssh reaches `{host}` as {}@{}, port {}, {keys}",
         settings.user, settings.hostname, settings.port
     ))
+}
+
+/// The name of the first repo on another machine, else of the first repo.
+fn example_repo<'a>(project: &'a Project, workspace: &str) -> &'a str {
+    let elsewhere = project
+        .repos
+        .iter()
+        .find(|(key, _)| *project.effective_location(key, Some(workspace)) != Location::Local);
+    elsewhere
+        .or(project.repos.first())
+        .map(|(key, repo)| repo.alias.as_deref().unwrap_or(key))
+        .unwrap_or_default()
 }
 
 fn project_location(project: &Project) -> &Location {

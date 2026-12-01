@@ -50,10 +50,10 @@ pub fn set_project_location(
         project.set_location(moved.location.clone());
         Ok(())
     })?;
-    for (key, repo) in &project.repos {
-        let stays = project.effective_location(repo, None) == moved.effective_location(repo, None);
+    for key in project.repos.keys() {
+        let stays = project.effective_location(key, None) == moved.effective_location(key, None);
         if !stays {
-            Cache::of_repo(home, &project, key, repo).remove()?;
+            Cache::of_repo(home, &project, key).remove()?;
             dev_store(home, &project, key).remove()?;
         }
     }

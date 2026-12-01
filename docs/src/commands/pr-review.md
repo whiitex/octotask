@@ -17,7 +17,7 @@ How `octok pr review` builds one workspace with each repository on a pull reques
 | `--pr <repo>=<number>` | Takes the branch of that pull request, open, closed or merged. `12` and `#12` both work. Repeatable. |
 | `--branch <repo>=<branch>` | Takes a branch of the remote of `<repo>`, without `gh`. Repeatable. Needed for a branch named only with digits. |
 | `--name <name>` | Names the workspace and the new branch of the other repositories. It must be a valid branch name. |
-| `--location <location>` | Puts the whole workspace on one machine: see [Locations and SSH](locations.md). |
+| `--location <location>` | Puts the whole workspace on one machine, or one repository with `<repo>=<location>`: see [Locations and SSH](locations.md). |
 | `--allow-stale-dev` | Creates the workspace even when saved [dev changes](dev.md) no longer apply. Without it, nothing is created and the error names the file. |
 
 `<repo>` is the key or the alias of a repository, given once.

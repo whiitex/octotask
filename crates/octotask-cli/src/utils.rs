@@ -7,8 +7,8 @@ use std::process::ExitCode;
 
 use octotask_core::{
     Checkout, CheckoutOutcome, Commit, DevChanges, Error, ErrorKind, FetchOutcome, NewWorkspace,
-    Opened, Outcome, Project, PullOutcome, Registry, RepoResult, RepoRun, Result, Run, RunState,
-    Status, UpEvent, WorkspaceStatus,
+    Opened, Outcome, Placement, Project, PullOutcome, Registry, RepoResult, RepoRun, Result, Run,
+    RunState, Status, UpEvent, WorkspaceStatus, resolve_location,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -323,6 +323,57 @@ pub(crate) fn ask(
     }
 }
 
+/// Reads `--location` values, `<location>` or `<repo>=<location>`, and reaches their machines.
+pub(crate) fn placement_from(project: &Project, values: &[impl AsRef<str>]) -> Result<Placement> {
+    let flags = parse_placement(project, values)?;
+    Ok(Placement {
+        workspace: flags.workspace.map(resolve_location).transpose()?,
+        repos: flags
+            .repos
+            .into_iter()
+            .map(|(key, location)| Ok((key.to_string(), resolve_location(location)?)))
+            .collect::<Result<_>>()?,
+    })
+}
+
+/// Checks `--location` values without reaching any machine: the repos, and no target given twice.
+pub(crate) fn parse_placement<'a>(
+    project: &'a Project,
+    values: &'a [impl AsRef<str>],
+) -> Result<PlacementFlags<'a>> {
+    let mut whole: Option<&str> = None;
+    let mut repos: Vec<(&str, &str)> = Vec::new();
+    for value in values {
+        match split_repo_location(value.as_ref()) {
+            Some((repo, location)) => {
+                let key = project.resolve_repo(repo)?;
+                if repos.iter().any(|(given, _)| *given == key) {
+                    return Err(Error::LocationGivenTwice(Some(key.to_string())));
+                }
+                repos.push((key, location));
+            }
+            None if whole.is_some() => return Err(Error::LocationGivenTwice(None)),
+            None => whole = Some(value.as_ref()),
+        }
+    }
+    Ok(PlacementFlags {
+        workspace: whole,
+        repos,
+    })
+}
+
+/// `--location` values checked but not resolved: the whole workspace's, then each repo's by key.
+pub(crate) struct PlacementFlags<'a> {
+    workspace: Option<&'a str>,
+    repos: Vec<(&'a str, &'a str)>,
+}
+
+/// `<repo>=<location>`: keys, aliases and hosts have neither `=` nor `:`, and a path may.
+fn split_repo_location(value: &str) -> Option<(&str, &str)> {
+    let (repo, location) = value.split_once('=')?;
+    (!repo.contains(':')).then_some((repo, location))
+}
+
 /// The output of the repos goes to stdout, and what octok says about them to stderr.
 pub(crate) fn print_up_event(labels: &HashMap<String, String>, event: UpEvent) {
     match event {
@@ -510,7 +561,7 @@ fn repo_row<'a>(project: &'a Project, key: &'a str) -> RepoRow<'a> {
         alias: repo.alias.as_deref(),
         url: &repo.url,
         base: project.effective_base(repo),
-        location: project.effective_location(repo, None).to_string(),
+        location: project.effective_location(key, None).to_string(),
         logs: &repo.logs,
     }
 }

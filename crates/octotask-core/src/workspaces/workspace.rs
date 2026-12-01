@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use indexmap::IndexMap;
 use serde::Serialize;
 
 use super::cache::{Cache, orphan_caches};
@@ -81,6 +82,15 @@ pub struct NewCheckout {
     pub on_another_machine: bool,
 }
 
+/// Where the repos of a workspace live, over what the repos and the project say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Placement {
+    /// Every repo of the workspace.
+    pub workspace: Option<Location>,
+    /// Single repos by key, over `workspace`.
+    pub repos: IndexMap<String, Location>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckoutOutcome {
@@ -125,8 +135,8 @@ pub enum PullOutcome {
 /// Run again on a workspace that lacks some worktrees, it adds only those: this completes
 /// an interrupted creation and brings in the repos registered later.
 ///
-/// With a `location`, every repo of the workspace lives there, whatever the repos and the
-/// project say. The choice is saved in the project until the workspace is removed.
+/// A `placement` puts repos of the workspace elsewhere than the repos and the project say.
+/// It is saved in the project until the workspace is removed.
 ///
 /// Every new checkout gets the dev changes saved for its repo. Nothing is created when
 /// some of them no longer apply to the commit a checkout starts from, unless
@@ -135,7 +145,7 @@ pub fn create_workspace(
     registry: &Registry,
     project_name: &str,
     branch: &str,
-    location: Option<&Location>,
+    placement: &Placement,
     allow_stale_dev: bool,
 ) -> Result<NewWorkspace> {
     let wanted = Wanted::NewBranch;
@@ -144,7 +154,7 @@ pub fn create_workspace(
         project_name,
         branch,
         wanted,
-        location,
+        placement,
         allow_stale_dev,
     )
 }
@@ -154,13 +164,13 @@ pub fn create_workspace(
 /// the workspace is complete.
 ///
 /// A workspace that has every worktree is returned as it is, without a fetch. One that
-/// lacks some gets only those. `location` and `allow_stale_dev` work as in
+/// lacks some gets only those. `placement` and `allow_stale_dev` work as in
 /// `create_workspace`.
 pub fn checkout_workspace(
     registry: &Registry,
     project_name: &str,
     branch: &str,
-    location: Option<&Location>,
+    placement: &Placement,
     allow_stale_dev: bool,
 ) -> Result<NewWorkspace> {
     let wanted = Wanted::ExistingBranch;
@@ -169,7 +179,7 @@ pub fn checkout_workspace(
         project_name,
         branch,
         wanted,
-        location,
+        placement,
         allow_stale_dev,
     )
 }
@@ -181,14 +191,14 @@ pub fn checkout_workspace(
 /// What the workspace reviews is saved in the project until the workspace is removed, so
 /// any later command completes it with the same branches. A workspace that has every
 /// worktree is returned as it is, and one that lacks some gets only those. Refused when
-/// the workspace exists and was made for something else. `location` and `allow_stale_dev`
+/// the workspace exists and was made for something else. `placement` and `allow_stale_dev`
 /// work as in `create_workspace`.
 pub fn review_workspace(
     registry: &Registry,
     project_name: &str,
     branch: &str,
     chosen: &HashMap<String, String>,
-    location: Option<&Location>,
+    placement: &Placement,
     allow_stale_dev: bool,
 ) -> Result<NewWorkspace> {
     if chosen.is_empty() {
@@ -210,7 +220,7 @@ pub fn review_workspace(
         project_name,
         branch,
         wanted,
-        location,
+        placement,
         allow_stale_dev,
     )
     .inspect_err(|_| {
@@ -291,17 +301,17 @@ fn open_workspace(
     project_name: &str,
     branch: &str,
     wanted: Wanted,
-    location: Option<&Location>,
+    placement: &Placement,
     allow_stale_dev: bool,
 ) -> Result<NewWorkspace> {
     validate_branch(branch)?;
     let name = workspace_name(branch);
     let home = registry.home();
-    let Some(location) = location else {
+    if *placement == Placement::default() {
         let project = registry.load_project(project_name)?;
         return add_worktrees_of_project(home, &project, branch, wanted, allow_stale_dev);
-    };
-    let (project, newly_placed) = place_workspace(registry, project_name, &name, location)?;
+    }
+    let (project, newly_placed) = place_workspace(registry, project_name, &name, placement)?;
     add_worktrees_of_project(home, &project, branch, wanted, allow_stale_dev).inspect_err(|_| {
         if newly_placed {
             let _ = forget_placement(registry, &project, &name);
@@ -309,57 +319,91 @@ fn open_workspace(
     })
 }
 
-/// Saves `location` as the place of every repo of the workspace.
-/// Returns the project with it, and whether the workspace was not there already.
+/// Saves `placement` for the workspace; returns the project and whether it was saved now.
 fn place_workspace(
     registry: &Registry,
     project_name: &str,
     name: &str,
-    location: &Location,
+    placement: &Placement,
 ) -> Result<(Project, bool)> {
     let project = registry.load_project(project_name)?;
-    let placed_there = project
-        .workspaces
-        .get(name)
-        .is_some_and(|settings| settings.location.as_ref() == Some(location));
-    if placed_there {
+    let mut placed = project.clone();
+    apply_placement(&mut placed, name, placement)?;
+    if placed == project {
         return Ok((project, false));
     }
     let folders = workspace_folders(registry.home(), &project, name);
     if any_exists(&folders)? {
+        let moves = |key: &String| {
+            placed.effective_location(key, Some(name))
+                != project.effective_location(key, Some(name))
+        };
+        if !project.repos.keys().any(moves) {
+            return Ok((project, false));
+        }
         return Err(Error::WorkspaceExists {
             name: name.to_string(),
             path: shown_path(&folders),
         });
     }
     let placed = registry.update_project(project_name, |project| {
-        project.set_workspace_location(name, Some(location.clone()))?;
+        apply_placement(project, name, placement)?;
         Ok(project.clone())
     })?;
     Ok((placed, true))
 }
 
-/// Forgets the location a workspace had of its own, and deletes the caches cloned there
-/// only for it.
+/// The whole location first, then each repo's, saved only when the repo would live elsewhere.
+fn apply_placement(project: &mut Project, name: &str, placement: &Placement) -> Result<()> {
+    if let Some(location) = &placement.workspace {
+        project.set_workspace_location(name, Some(location.clone()))?;
+    }
+    for (key, location) in &placement.repos {
+        project.set_workspace_repo_location(name, key, None)?;
+        if project.effective_location(key, Some(name)) != location {
+            project.set_workspace_repo_location(name, key, Some(location.clone()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Forgets the locations of a workspace and deletes the clones made only for it.
 fn forget_placement(registry: &Registry, project: &Project, name: &str) -> Result<()> {
-    let settings = project.workspaces.get(name);
-    let Some(location) = settings.and_then(|settings| settings.location.as_ref()) else {
+    let Some(settings) = project.workspaces.get(name) else {
         return Ok(());
     };
+    let placed_repos: Vec<&str> = settings
+        .repos
+        .iter()
+        .filter(|(_, repo)| repo.location.is_some())
+        .map(|(key, _)| key.as_str())
+        .collect();
+    if settings.location.is_none() && placed_repos.is_empty() {
+        return Ok(());
+    }
     let remaining = registry.update_project(&project.name, |project| {
         project.set_workspace_location(name, None)?;
+        for key in &placed_repos {
+            project.set_workspace_repo_location(name, key, None)?;
+        }
         Ok(project.clone())
     })?;
-    let used_by_a_workspace = remaining
-        .workspaces
-        .values()
-        .any(|settings| settings.location.as_ref() == Some(location));
-    for (key, repo) in &remaining.repos {
-        if !used_by_a_workspace && remaining.effective_location(repo, None) != location {
+    for key in remaining.repos.keys() {
+        let location = project.effective_location(key, Some(name));
+        if !is_used(&remaining, key, location) {
             Cache::new(registry.home(), location, &remaining.name, key).remove()?;
         }
     }
     Ok(())
+}
+
+/// Whether the repo `key` lives at `location` by itself or in some workspace.
+fn is_used(project: &Project, key: &str, location: &Location) -> bool {
+    project.effective_location(key, None) == location
+        || project
+            .workspaces
+            .keys()
+            .any(|workspace| project.effective_location(key, Some(workspace)) == location)
 }
 
 /// Saves what the workspace `name` reviews. Returns whether it was not saved already.
@@ -685,7 +729,7 @@ fn members<'a>(home: &Home, project: &'a Project, workspace: &str) -> Vec<Member
         .repos
         .iter()
         .map(|(key, repo)| {
-            let location = project.effective_location(repo, Some(workspace)).clone();
+            let location = project.effective_location(key, Some(workspace)).clone();
             let folder = home.at(&location).workspace_dir(&project.name, workspace);
             Member {
                 key,
@@ -713,8 +757,8 @@ impl Folder {
 
 fn workspace_folders(home: &Home, project: &Project, workspace: &str) -> Vec<Folder> {
     let mut locations: Vec<&Location> = Vec::new();
-    for repo in project.repos.values() {
-        let location = project.effective_location(repo, Some(workspace));
+    for key in project.repos.keys() {
+        let location = project.effective_location(key, Some(workspace));
         if !locations.contains(&location) {
             locations.push(location);
         }
@@ -1169,7 +1213,7 @@ fn pull_worktree(member: &Member) -> Result<PullOutcome> {
 
 fn repo_status(home: &Home, project: &Project, key: &str, repo: &Repo) -> Result<RepoStatus> {
     let base = project.effective_base(repo);
-    let cache = Cache::of_repo(home, project, key, repo);
+    let cache = Cache::of_repo(home, project, key);
     let cached = cache.exists()?;
     let commit = if cached && cache.git().origin_branch_exists(base)? {
         Some(cache.git().last_commit(&origin_ref(base))?)
@@ -1181,7 +1225,7 @@ fn repo_status(home: &Home, project: &Project, key: &str, repo: &Repo) -> Result
         alias: repo.alias.clone(),
         url: repo.url.clone(),
         base: base.to_string(),
-        location: project.effective_location(repo, None).to_string(),
+        location: project.effective_location(key, None).to_string(),
         cached,
         commit,
     })

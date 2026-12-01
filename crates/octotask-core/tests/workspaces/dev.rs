@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use octotask_core::{
-    Error, PullOutcome, checkout_workspace, create_workspace, dev_changes, pull_workspace,
-    remove_project, remove_workspace, save_dev_changes, unregister_repo,
+    Error, Placement, PullOutcome, checkout_workspace, create_workspace, dev_changes,
+    pull_workspace, remove_project, remove_workspace, save_dev_changes, unregister_repo,
 };
 
 use super::{Fixture, PROJECT, commit_here, git};
@@ -37,7 +37,14 @@ fn backend() -> Fixture {
         ],
     );
     fx.register(&url);
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     fx
 }
 
@@ -95,7 +102,14 @@ fn status(checkout: &Path) -> String {
 }
 
 fn new_workspace(fx: &Fixture, branch: &str) -> PathBuf {
-    create_workspace(&fx.registry(), PROJECT, branch, None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        branch,
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     checkout(fx, &branch.replace('/', "-"))
 }
 
@@ -275,7 +289,14 @@ fn a_workspace_is_refused_when_the_dev_changes_no_longer_apply_to_the_base() {
     let upstream = MAIN_PY.replace("port=8000", "port=8080, workers=4");
     commit_files(&fx.remote_dir("backend"), &[("main.py", &upstream)]);
 
-    let err = create_workspace(&fx.registry(), PROJECT, "feat/other", None, false).unwrap_err();
+    let err = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/other",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(
         matches!(&err, Error::StaleDevChanges { repo, files }
@@ -292,7 +313,14 @@ fn a_workspace_is_refused_when_the_dev_changes_no_longer_apply_to_the_base() {
         ""
     );
 
-    create_workspace(&fx.registry(), PROJECT, "feat/other", None, true).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/other",
+        &Placement::default(),
+        true,
+    )
+    .unwrap();
     let other = checkout(&fx, "feat-other");
     assert_eq!(read(&other, "main.py"), upstream, "left as it is in git");
     assert_eq!(read(&other, "my config.yaml"), "db: DeepTree\nmode: prod\n");
@@ -314,8 +342,22 @@ fn a_checked_out_branch_gets_the_dev_changes_that_apply_to_its_own_commit() {
     let upstream = MAIN_PY.replace("port=8000", "port=8080, workers=4");
     commit_files(&remote, &[("main.py", &upstream)]);
 
-    checkout_workspace(&fx.registry(), PROJECT, "feat/review", None, false).unwrap();
-    let err = checkout_workspace(&fx.registry(), PROJECT, "feat/stale", None, false).unwrap_err();
+    checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/review",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
+    let err = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/stale",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     let review = checkout(&fx, "feat-review");
     assert_eq!(

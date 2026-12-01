@@ -13,26 +13,27 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
     Editor, Error, Gh, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
-    Project, Registry, RepoChanges, Result, Running, Ssh, Stopper, Terminal, UpEvent,
+    Placement, Project, Registry, RepoChanges, Result, Running, Ssh, Stopper, Terminal, UpEvent,
     WorkspaceRepoChanges, check_remote_branch, checkout_workspace, create_workspace, dev_changes,
     fetch_repos, find_run, locate_workspace, open_panes, open_workspace, pull_workspace,
     register_repo, remove_project, remove_workspace, remove_workspace_and_logs, resolve_location,
     review_workspace, save_dev_changes, set_project_location, start_workspace, status,
-    unregister_repo, update_repo, update_workspace_repo, workspace_name,
+    unregister_repo, update_repo, update_workspace_repo, validate_branch, workspace_name,
+    workspace_path,
 };
 use serde_json::json;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
 use prompts::{
-    DEFAULT_BASE, RepoSettings, ask_location, ask_project_base, ask_repo_base, ask_repo_settings,
-    ask_what_to_review,
+    DEFAULT_BASE, RepoSettings, ask_location, ask_placement, ask_project_base, ask_repo_base,
+    ask_repo_settings, ask_what_to_review,
 };
 use utils::{
-    LOCAL, Output, ProjectDocument, RepoDocument, Report, confirm, print_dev_changes,
-    print_fetch_report, print_open_report, print_projects, print_pull_report, print_repos,
-    print_run, print_status, print_up_event, print_usage_failure, print_workspace, repo_label,
-    report_exit_code,
+    LOCAL, Output, ProjectDocument, RepoDocument, Report, confirm, parse_placement, placement_from,
+    print_dev_changes, print_fetch_report, print_open_report, print_projects, print_pull_report,
+    print_repos, print_run, print_status, print_up_event, print_usage_failure, print_workspace,
+    repo_label, report_exit_code,
 };
 
 /// Exit code of a command ended by Ctrl-C, as shells report it.
@@ -72,10 +73,10 @@ enum Command {
     Branch {
         /// Name of the new branch
         name: String,
-        /// Machine where the whole workspace lives, whatever the repos and the project say:
-        /// `local`, `<host>` or `<host>:<path>`
+        /// Machine where the workspace lives, whatever the repos and the project say: `local`,
+        /// `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
         #[arg(long)]
-        location: Option<String>,
+        location: Vec<String>,
         /// Create the workspace even if some dev changes no longer apply: the files they
         /// are for are left as they are in git
         #[arg(long)]
@@ -103,10 +104,10 @@ enum Command {
         create: bool,
         /// Branch of the workspace
         branch: String,
-        /// Machine where the whole workspace lives, whatever the repos and the project say:
-        /// `local`, `<host>` or `<host>:<path>`
+        /// Machine where the workspace lives, whatever the repos and the project say: `local`,
+        /// `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
         #[arg(long)]
-        location: Option<String>,
+        location: Vec<String>,
         /// Create the workspace even if some dev changes no longer apply: the files they
         /// are for are left as they are in git
         #[arg(long)]
@@ -266,10 +267,10 @@ struct ReviewArgs {
     /// the order of the repos of the project)
     #[arg(long)]
     name: Option<String>,
-    /// Machine where the whole workspace lives, whatever the repos and the project say:
-    /// `local`, `<host>` or `<host>:<path>`
+    /// Machine where the workspace lives, whatever the repos and the project say: `local`,
+    /// `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
     #[arg(long)]
-    location: Option<String>,
+    location: Vec<String>,
     /// Create the workspace even if some dev changes no longer apply: the files they
     /// are for are left as they are in git
     #[arg(long)]
@@ -546,7 +547,7 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
         } => {
             let workspace = WorkspaceRequest {
                 branch: &branch,
-                location: location.as_deref(),
+                location: &location,
                 allow_stale_dev,
                 open: create_workspace,
             };
@@ -560,7 +561,7 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
         } => {
             let workspace = WorkspaceRequest {
                 branch: &branch,
-                location: location.as_deref(),
+                location: &location,
                 allow_stale_dev,
                 open: if create {
                     create_workspace
@@ -759,7 +760,7 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
             out.result(&RepoDocument::new(&project, None, &key), |_| {
                 let label = repo_label(&key, settings.alias.as_deref());
                 println!("added `{label}` to {project_name}: {url}");
-                let location = project.effective_location(&project.repos[&key], None);
+                let location = project.effective_location(&key, None);
                 if *location != Location::Local {
                     println!("cloned at {location}");
                 }
@@ -884,13 +885,13 @@ fn fetch(registry: &Registry, project_name: &str, out: Output) -> Result<ExitCod
 /// What `octok branch` and `octok checkout` ask for.
 struct WorkspaceRequest<'a> {
     branch: &'a str,
-    location: Option<&'a str>,
+    location: &'a [String],
     allow_stale_dev: bool,
     open: OpenWorkspace,
 }
 
 /// `create_workspace` for a new branch, `checkout_workspace` for one that exists.
-type OpenWorkspace = fn(&Registry, &str, &str, Option<&Location>, bool) -> Result<NewWorkspace>;
+type OpenWorkspace = fn(&Registry, &str, &str, &Placement, bool) -> Result<NewWorkspace>;
 
 fn open(
     registry: &Registry,
@@ -898,17 +899,50 @@ fn open(
     request: &WorkspaceRequest,
     out: Output,
 ) -> Result<()> {
-    let location = resolve_optional_location(request.location)?;
+    let project = registry.load_project(project_name)?;
+    let placement = chosen_placement(registry, &project, request.branch, request.location, out)?;
     let workspace = (request.open)(
         registry,
         project_name,
         request.branch,
-        location.as_ref(),
+        &placement,
         request.allow_stale_dev,
     )?;
     let name = workspace_name(request.branch);
     print_workspace(out, project_name, &name, &workspace);
     Ok(())
+}
+
+/// Where the repos of the workspace live: by the flags, else asked for a new one across machines.
+fn chosen_placement(
+    registry: &Registry,
+    project: &Project,
+    branch: &str,
+    flags: &[String],
+    out: Output,
+) -> Result<Placement> {
+    validate_branch(branch)?;
+    if flags.is_empty() && out.may_ask() && spans_machines(project, branch) {
+        let is_new = matches!(
+            workspace_path(registry.home(), project, branch),
+            Err(Error::WorkspaceNotFound(_))
+        );
+        if is_new {
+            return ask_placement(project, &workspace_name(branch));
+        }
+    }
+    placement_from(project, flags)
+}
+
+/// Whether the repos of the workspace of `branch` would live on more than one machine.
+fn spans_machines(project: &Project, branch: &str) -> bool {
+    let name = workspace_name(branch);
+    let mut locations = project
+        .repos
+        .keys()
+        .map(|key| project.effective_location(key, Some(&name)));
+    let first = locations.next();
+    locations.any(|location| Some(location) != first)
 }
 
 /// What to review in one repo, as asked.
@@ -933,6 +967,8 @@ fn review(registry: &Registry, project_name: &str, args: &ReviewArgs, out: Outpu
         // A workspace is named after a branch, so the name must be one.
         Project::new(&project.name, name)?;
     }
+    // Checked before `gh` and the questions, which a wrong flag would waste.
+    parse_placement(&project, &args.location)?;
     let gh = Gh::new(registry.home().root());
     let picks = picks_from_flags(&project, args)?;
     let reviewed = if !picks.is_empty() {
@@ -956,13 +992,13 @@ fn review(registry: &Registry, project_name: &str, args: &ReviewArgs, out: Outpu
         .into_iter()
         .map(|reviewed| (reviewed.repo, reviewed.branch))
         .collect();
-    let location = resolve_optional_location(args.location.as_deref())?;
+    let placement = chosen_placement(registry, &project, &branch, &args.location, out)?;
     let workspace = review_workspace(
         registry,
         project_name,
         &branch,
         &chosen,
-        location.as_ref(),
+        &placement,
         args.allow_stale_dev,
     )?;
     print_workspace(out, project_name, &workspace_name(&branch), &workspace);
