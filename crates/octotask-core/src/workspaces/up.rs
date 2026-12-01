@@ -57,6 +57,14 @@ pub struct Running {
     warned: bool,
 }
 
+/// Where the output of a started repo is written.
+pub(crate) struct TerminalLog<'a> {
+    pub(crate) repo: &'a str,
+    /// The alias, or the key, not padded.
+    pub(crate) label: &'a str,
+    pub(crate) path: &'a Path,
+}
+
 /// Asks the commands of a workspace to stop, from any thread.
 pub struct Stopper(Sender<Message>);
 
@@ -153,6 +161,20 @@ impl Running {
             .enumerate()
             .map(|(index, service)| (service.repo.clone(), self.log.label(index).to_string()));
         labels.collect()
+    }
+
+    /// Key, label and terminal log of every started repo, in the order they started.
+    pub(crate) fn terminal_logs(&self) -> Vec<TerminalLog<'_>> {
+        let logs = self
+            .services
+            .iter()
+            .enumerate()
+            .map(|(index, service)| TerminalLog {
+                repo: &service.repo,
+                label: self.log.plain_label(index),
+                path: self.log.terminal_log(index),
+            });
+        logs.collect()
     }
 
     /// Follows the commands until all of them have ended, reporting what they print and

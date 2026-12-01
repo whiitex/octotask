@@ -88,6 +88,15 @@ impl RunLog {
         &self.labels[index]
     }
 
+    /// Label of the repo at `index`, not padded.
+    pub(crate) fn plain_label(&self, index: usize) -> &str {
+        self.summary.repos[index].label()
+    }
+
+    pub(crate) fn terminal_log(&self, index: usize) -> &Path {
+        &self.terminals[index].path
+    }
+
     pub(crate) fn output(&mut self, index: usize, line: &str) -> Result<()> {
         self.write_line(index, line)
     }

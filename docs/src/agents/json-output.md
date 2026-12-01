@@ -243,6 +243,7 @@ The same with and without `--json`.
 ### `octok up`
 
 One document per line, until every repository has ended.
+`--json` never opens a pane: every line of a repository is an `output` document.
 
 ```json
 {"schema":1,"event":"started","project":"shop","workspace":"feat-login","repos":["shop-frontend","shop-backend"],"logs":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}

@@ -41,6 +41,11 @@ impl Output {
         !self.json && io::stdin().is_terminal()
     }
 
+    /// Whether octok prints text to a person at a terminal, who can watch panes.
+    pub(crate) fn shows_text_at_terminal(self) -> bool {
+        !self.json && io::stdout().is_terminal()
+    }
+
     /// Refuses, with `--json`, a `command` that only works by asking at the terminal.
     pub(crate) fn needs_terminal(self, command: &'static str) -> Result<()> {
         if self.json {

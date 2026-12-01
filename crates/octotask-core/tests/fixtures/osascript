@@ -1,0 +1,25 @@
+#!/bin/sh
+# Stands in for `osascript` driving Ghostty in the tests: it reads the script on stdin.
+# It logs one line per call to `$FAKE_OSASCRIPT_LOG`: `split` or `close`, as the script does,
+# then each argument after the `-`, separated by tabs.
+# A split prints the id of a new terminal per command, counting from 201, and fails with
+# `cannot split` when `$FAKE_OSASCRIPT_FAIL` is set.
+case $(cat) in
+    *"split "*) action=split ;;
+    *) action=close ;;
+esac
+shift
+{ printf '%s' "$action"; printf '\t%s' "$@"; printf '\n'; } >> "${FAKE_OSASCRIPT_LOG:?}"
+
+if [ "$action" = split ]; then
+    if [ -n "$FAKE_OSASCRIPT_FAIL" ]; then
+        echo "cannot split" >&2
+        exit 1
+    fi
+    shift
+    id=201
+    for _command in "$@"; do
+        echo "$id"
+        id=$((id + 1))
+    done
+fi

@@ -8,6 +8,7 @@ mod rsync;
 mod shell;
 mod ssh;
 mod ssh_config;
+mod terminal;
 mod utils;
 
 pub use editor::Editor;
@@ -20,3 +21,4 @@ pub(crate) use shell::{
 };
 pub use ssh::{Ssh, SshSettings, resolve_location};
 pub use ssh_config::ssh_config_hosts;
+pub use terminal::{Pane, PaneSpec, Terminal};

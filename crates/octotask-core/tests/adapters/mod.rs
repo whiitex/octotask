@@ -6,6 +6,7 @@ mod git;
 mod rsync;
 mod ssh;
 mod ssh_config;
+mod terminal;
 mod utils;
 
 use std::env;

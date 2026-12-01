@@ -291,7 +291,8 @@ Arguments:
 
 Start the repos of a workspace, each with its `run` command, until Ctrl-C
 
-Every line a repo prints is shown with the name of the repo in front.
+In WezTerm and Ghostty each repo is shown in a pane of its own.
+Elsewhere every line a repo prints is shown with the name of the repo in front.
 A repo without a `run` command is not started.
 
 ```text
@@ -305,6 +306,7 @@ Arguments:
 Options:
 
 - `-b, --branch <BRANCH>`: Branch of the workspace (defaults to the workspace of the current directory)
+- `--inline`: Show the output of every repo here, also in a terminal where octok opens a pane per repo
 
 ## `octok logs`
 

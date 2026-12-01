@@ -113,7 +113,8 @@ $ octok up
 $ octok logs
 ```
 
-Every repository with a run command starts in its checkout, after its setup command the first time, the output is shown together with the name in front, and `Ctrl-C` stops them all.
+Every repository with a run command starts in its checkout, after its setup command the first time, and `Ctrl-C` stops them all.
+In WezTerm, and in Ghostty on macOS, each repository opens in a pane of its own on the right; elsewhere, with `--inline` or with `--json`, the output is shown together with the name in front.
 A value shared between repositories, such as the port of the backend, is written once and read by the others, and a workspace can override it to run beside another one.
 Each run is saved in `~/.octotask/logs`, on this machine: `octok logs` shows how each repository ended, and `octok logs <repo>` prints what it printed.
 `octok rm` keeps the logs of a workspace, and `octok rm --logs` deletes them too.
