@@ -331,6 +331,7 @@ error: no checkout has the file `nope`
 | ``` `octok set-ssh-passphrase` asks at the terminal ...``` | `needs_terminal`, 2 | Run it yourself at a terminal, without `--json`. |
 | ``` `<program>` not found: install it or add it to PATH``` | `tool_not_found`, 7 | Put `git`, `gh`, `ssh`, `ssh-add` or `rsync` on `PATH`. `ssh` is needed only for another machine, `gh` only for `octok pr review`, `rsync` only for [log files](commands/logs.md#rules). |
 | ``cannot run `<program>` in <dir>: <reason>`` | `spawn`, 7 | Check that the folder exists and that you may run the program. |
+| ``` `shop-backend` is given more than one location``` | `location_given_twice`, 2 | Give the whole workspace and each repository one `--location` at most. |
 
 The checklist is in [Repositories on another machine](guides/remote-machine.md).
 

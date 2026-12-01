@@ -233,7 +233,7 @@ Arguments:
 
 Options:
 
-- `--location <LOCATION>`: Machine where the whole workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`
+- `--location <LOCATION>`: Machine where the workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
 - `--allow-stale-dev`: Create the workspace even if some dev changes no longer apply: the files they are for are left as they are in git
 
 ## `octok rm`
@@ -272,7 +272,7 @@ Arguments:
 Options:
 
 - `-b`: Create a new branch, like `octok branch`
-- `--location <LOCATION>`: Machine where the whole workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`
+- `--location <LOCATION>`: Machine where the workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
 - `--allow-stale-dev`: Create the workspace even if some dev changes no longer apply: the files they are for are left as they are in git
 
 ## `octok pull`
@@ -422,7 +422,7 @@ Options:
 - `--pr <REPO=NUMBER>`: A pull request to review, as the key or alias of its repo and its number, e.g. `backend=12`: can be repeated
 - `--branch <REPO=BRANCH>`: A branch to review, as the key or alias of its repo and its name, e.g. `agent=fix/prompt`: can be repeated
 - `--name <NAME>`: Name of the workspace, and of the branch of the repos left on their base (defaults to `pr-<repo>-<number>` of the first pull request, else to the first branch, in the order of the repos of the project)
-- `--location <LOCATION>`: Machine where the whole workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`
+- `--location <LOCATION>`: Machine where the workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
 - `--allow-stale-dev`: Create the workspace even if some dev changes no longer apply: the files they are for are left as they are in git
 
 ## `octok status`

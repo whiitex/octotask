@@ -1,8 +1,8 @@
 use std::fs;
 
 use octotask_core::{
-    Error, FetchOutcome, NewRepo, RepoChanges, WorkspaceRepoChanges, create_workspace, fetch_repos,
-    register_repo, unregister_repo, update_repo, update_workspace_repo,
+    Error, FetchOutcome, NewRepo, Placement, RepoChanges, WorkspaceRepoChanges, create_workspace,
+    fetch_repos, register_repo, unregister_repo, update_repo, update_workspace_repo,
 };
 
 use super::{Fixture, PROJECT, commit_on, git, head, keep_project_base, refuse_missing_base};
@@ -211,7 +211,14 @@ fn unregister_repo_used_by_a_workspace_is_refused() {
         keep_project_base,
     )
     .unwrap();
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     let err = unregister_repo(&fx.registry(), PROJECT, "frontend").unwrap_err();
 

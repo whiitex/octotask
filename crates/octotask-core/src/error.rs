@@ -105,6 +105,8 @@ pub enum Error {
     NothingToReview,
     #[error("repo `{0}` is given more than once: choose one pull request or one branch for it")]
     RepoChosenTwice(String),
+    #[error("{} is given more than one location", given_twice(.0))]
+    LocationGivenTwice(Option<String>),
     #[error(
         "pull request #{number} of `{repo}` comes from a fork: octok can only review a branch of the repo itself"
     )]
@@ -234,6 +236,7 @@ impl Error {
             | Self::NoDefaultProject
             | Self::NothingToReview
             | Self::RepoChosenTwice(_)
+            | Self::LocationGivenTwice(_)
             | Self::NotInWorkspace(_)
             | Self::NeedsTerminal(_) => ErrorKind::Usage,
             Self::RepoNotFound(_)
@@ -358,6 +361,7 @@ impl Error {
             ),
             Self::NothingToReview => ("nothing_to_review", json!({})),
             Self::RepoChosenTwice(repo) => ("repo_chosen_twice", json!({"repo": repo})),
+            Self::LocationGivenTwice(repo) => ("location_given_twice", json!({"repo": repo})),
             Self::ForkPullRequest { repo, number } => {
                 ("fork_pull_request", json!({"repo": repo, "number": number}))
             }
@@ -457,6 +461,14 @@ fn indented(lines: &[String]) -> String {
         .map(|line| format!("  {line}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `None` is the whole workspace.
+fn given_twice(repo: &Option<String>) -> String {
+    match repo {
+        Some(repo) => format!("`{repo}`"),
+        None => "the workspace".to_string(),
+    }
 }
 
 fn of_repo(repo: &Option<String>) -> String {

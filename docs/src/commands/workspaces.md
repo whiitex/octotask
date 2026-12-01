@@ -19,6 +19,7 @@ For pull requests, see [Pull request review](pr-review.md).
 | `octok checkout <branch>` | Prints the path of the workspace of a pushed branch, creating or completing it first. |
 | `octok checkout -b <branch>` | The same as `octok branch <branch>`. |
 | `--location <location>` | With `branch` or `checkout`: the whole workspace lives on that [machine](locations.md), whatever the repositories and the project say. |
+| `--location <repo>=<location>` | With `branch` or `checkout`: only that repository lives there, in this workspace. Repeatable. |
 | `--allow-stale-dev` | With `branch` or `checkout`: creates the workspace even if a [dev change](dev.md) no longer applies, leaving that file as it is in git. |
 | `octok rm <branch> [--force]` | Deletes the workspace. `--force` deletes it even when work would be lost. |
 | `octok rm --logs <branch>` | Deletes the [logs](logs.md) of its runs too, or only them when the workspace is already deleted. |

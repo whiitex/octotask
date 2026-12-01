@@ -97,9 +97,10 @@ For another machine, such as a VM, `octok` runs `git` there over `ssh`.
 - **Its form** is `local`, `<host>` or `<host>:<path>`, where `<host>` is anything `ssh` accepts, such as a `Host` of `~/.ssh/config` or `user@host`.
   With only the host the folder is `.octotask` in the home of the user there, and a relative `<path>` is under that home.
 - **The first level set wins:**
-  1. the workspace, with `octok branch <branch> --location <location>`, for every repository of it;
-  2. the repository, with `--location` on `octok repo add` or `octok repo set`;
-  3. the project, with `--location` on `octok project init` or `octok project set`.
+  1. the repository in one workspace, with `octok branch <branch> --location <repo>=<location>`;
+  2. the workspace, with `octok branch <branch> --location <location>`, for every repository of it;
+  3. the repository, with `--location` on `octok repo add` or `octok repo set`;
+  4. the project, with `--location` on `octok project init` or `octok project set`.
 - **A workspace can span machines:** one folder on each, and `octok status`, `octok pull` and `octok rm` reach all of them.
 
 See [Locations and SSH](commands/locations.md) and [Repositories on another machine](guides/remote-machine.md).

@@ -73,6 +73,7 @@ The same with and without `--json`.
 | `no_default_project` | 2 | |
 | `nothing_to_review` | 2 | |
 | `repo_chosen_twice` | 2 | `repo` |
+| `location_given_twice` | 2 | `repo`, `null` for the whole workspace |
 | `not_in_workspace` | 2 | `usage` |
 | `needs_terminal` | 2 | `command` |
 | `repo_not_found` | 3 | `repo` |

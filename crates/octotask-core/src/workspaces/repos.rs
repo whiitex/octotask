@@ -65,7 +65,7 @@ pub fn register_repo(
     // On a throwaway copy: validates the input and resolves the key before the slow clone.
     let mut draft = registry.load_project(project_name)?;
     let key = add_to_project(&mut draft, repo)?;
-    let cache = Cache::of_repo(registry.home(), &draft, &key, &draft.repos[&key]);
+    let cache = Cache::of_repo(registry.home(), &draft, &key);
     let discard = |created: bool| {
         if created {
             let _ = cache.remove();
@@ -148,9 +148,9 @@ pub fn update_repo(
     let mut draft = project.clone();
     apply_changes(&mut draft, &key, changes)?;
     let repo = &draft.repos[&key];
-    let old_cache = Cache::of_repo(home, &project, &key, old_repo);
-    let cache = Cache::of_repo(home, &draft, &key, repo);
-    let moves = project.effective_location(old_repo, None) != draft.effective_location(repo, None);
+    let old_cache = Cache::of_repo(home, &project, &key);
+    let cache = Cache::of_repo(home, &draft, &key);
+    let moves = project.effective_location(&key, None) != draft.effective_location(&key, None);
     if moves {
         refuse_if_in_use(home, &project, &key)?;
     }
@@ -210,7 +210,9 @@ pub fn unregister_repo(registry: &Registry, project_name: &str, name: &str) -> R
     let key = project.resolve_repo(name)?.to_string();
     refuse_if_in_use(registry.home(), &project, &key)?;
     registry.update_project(project_name, |project| project.remove_repo(&key))?;
-    Cache::of_repo(registry.home(), &project, &key, &project.repos[&key]).remove()?;
+    for location in clone_locations(&project, &key) {
+        Cache::new(registry.home(), location, &project.name, &key).remove()?;
+    }
     dev_store(registry.home(), &project, &key).remove()?;
     Ok(key)
 }
@@ -222,7 +224,7 @@ pub fn fetch_repos(home: &Home, project: &Project) -> Vec<RepoResult<FetchOutcom
         .repos
         .iter()
         .map(|(key, repo)| {
-            let cloned = Cache::of_repo(home, project, key, repo).fetch(&repo.url);
+            let cloned = Cache::of_repo(home, project, key).fetch(&repo.url);
             let outcome = |cloned| match cloned {
                 true => FetchOutcome::Cloned,
                 false => FetchOutcome::Fetched,
@@ -243,7 +245,7 @@ pub fn check_remote_branch(home: &Home, project: &Project, key: &str, branch: &s
         .repos
         .get(key)
         .ok_or_else(|| Error::RepoNotFound(key.to_string()))?;
-    let cache = Cache::of_repo(home, project, key, repo);
+    let cache = Cache::of_repo(home, project, key);
     cache.fetch(&repo.url)?;
     if cache.git().origin_branch_exists(branch)? {
         Ok(())
@@ -257,7 +259,7 @@ pub fn check_remote_branch(home: &Home, project: &Project, key: &str, branch: &s
 
 /// The dev changes saved for a repo where the project keeps it.
 pub(super) fn dev_store(home: &Home, project: &Project, key: &str) -> Store {
-    let location = project.effective_location(&project.repos[key], None);
+    let location = project.effective_location(key, None);
     Store::new(home, location, &project.name, key)
 }
 
@@ -377,4 +379,16 @@ fn add_to_project(project: &mut Project, repo: &NewRepo) -> Result<String> {
         project.set_repo_location(&key, Some(location.clone()))?;
     }
     Ok(key)
+}
+
+/// Every machine that may hold a clone of the repo: its own, and the ones its workspaces chose.
+fn clone_locations<'a>(project: &'a Project, key: &str) -> Vec<&'a Location> {
+    let mut locations = vec![project.effective_location(key, None)];
+    for workspace in project.workspaces.keys() {
+        let location = project.effective_location(key, Some(workspace));
+        if !locations.contains(&location) {
+            locations.push(location);
+        }
+    }
+    locations
 }

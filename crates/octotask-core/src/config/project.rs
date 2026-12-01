@@ -75,6 +75,9 @@ pub struct WorkspaceSettings {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceRepo {
+    /// Where the repo lives in this workspace, over every other location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
     /// Shell command that starts the repo in this workspace, instead of the repo's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
@@ -92,8 +95,12 @@ impl WorkspaceSettings {
     }
 
     fn drop_repos_without_settings(&mut self) {
-        self.repos
-            .retain(|_, repo| repo.run.is_some() || repo.branch.is_some() || !repo.env.is_empty());
+        self.repos.retain(|_, repo| {
+            repo.location.is_some()
+                || repo.run.is_some()
+                || repo.branch.is_some()
+                || !repo.env.is_empty()
+        });
     }
 }
 
@@ -223,6 +230,35 @@ impl Project {
             None => {
                 if let Some(settings) = self.workspaces.get_mut(workspace) {
                     settings.location = None;
+                }
+                self.drop_workspace_without_settings(workspace);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets where one repo lives in one workspace. `None` goes back to the workspace's location.
+    pub fn set_workspace_repo_location(
+        &mut self,
+        workspace: &str,
+        key: &str,
+        location: Option<Location>,
+    ) -> Result<()> {
+        validate_workspace_name(workspace)?;
+        if !self.repos.contains_key(key) {
+            return Err(Error::RepoNotFound(key.to_string()));
+        }
+        match location {
+            Some(location) => {
+                let settings = self.workspaces.entry(workspace.to_string()).or_default();
+                settings.repos.entry(key.to_string()).or_default().location = Some(location);
+            }
+            None => {
+                if let Some(settings) = self.workspaces.get_mut(workspace) {
+                    if let Some(repo) = settings.repos.get_mut(key) {
+                        repo.location = None;
+                    }
+                    settings.drop_repos_without_settings();
                 }
                 self.drop_workspace_without_settings(workspace);
             }
@@ -422,17 +458,13 @@ impl Project {
         repo.base.as_deref().unwrap_or(&self.base)
     }
 
-    /// Where a repo lives: the override of the workspace, else its own location,
-    /// else the project's, else this machine.
-    pub fn effective_location<'a>(
-        &'a self,
-        repo: &'a Repo,
-        workspace: Option<&str>,
-    ) -> &'a Location {
-        workspace
-            .and_then(|name| self.workspaces.get(name))
-            .and_then(|settings| settings.location.as_ref())
-            .or(repo.location.as_ref())
+    /// Where the repo lives: first set by itself in the workspace, the workspace, itself, the project.
+    pub fn effective_location(&self, key: &str, workspace: Option<&str>) -> &Location {
+        let settings = workspace.and_then(|name| self.workspaces.get(name));
+        settings
+            .and_then(|settings| settings.repos.get(key)?.location.as_ref())
+            .or(settings.and_then(|settings| settings.location.as_ref()))
+            .or(self.repos.get(key).and_then(|repo| repo.location.as_ref()))
             .or(self.location.as_ref())
             .unwrap_or(&LOCAL)
     }
@@ -471,8 +503,17 @@ impl Project {
             .workspaces
             .values()
             .filter_map(|settings| settings.location.as_ref());
+        let repos_in_workspaces = self
+            .workspaces
+            .values()
+            .flat_map(|settings| settings.repos.values())
+            .filter_map(|repo| repo.location.as_ref());
         let mut locations: Vec<Location> = Vec::new();
-        for location in std::iter::once(project).chain(repos).chain(workspaces) {
+        let all = std::iter::once(project)
+            .chain(repos)
+            .chain(workspaces)
+            .chain(repos_in_workspaces);
+        for location in all {
             if !locations.contains(location) {
                 locations.push(location.clone());
             }
@@ -498,6 +539,9 @@ impl Project {
             for (key, repo) in &settings.repos {
                 if !self.repos.contains_key(key) {
                     return Err(Error::RepoNotFound(key.clone()));
+                }
+                if let Some(location) = &repo.location {
+                    location.validate()?;
                 }
                 checked_command("run command", repo.run.as_deref())?;
                 if let Some(branch) = &repo.branch {
@@ -720,7 +764,7 @@ fn validate_workspace_name(value: &str) -> Result<()> {
 }
 
 /// A cheap subset of `git check-ref-format --branch`, enough to catch typos early.
-pub(crate) fn validate_branch(value: &str) -> Result<()> {
+pub fn validate_branch(value: &str) -> Result<()> {
     let fail = |reason| {
         Err(Error::InvalidName {
             kind: "branch",

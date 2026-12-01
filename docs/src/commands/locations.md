@@ -6,7 +6,7 @@ How a repository, a project or a workspace is placed on another machine over `ss
 
 1. Check that `ssh <host>` logs in without a question, and that the machine has `git` 2.37 or newer, a POSIX shell and its own access to the git remotes.
 2. Put a project there with `octok project init shop --location api-dev-1`, or one repository with `octok repo add <url> --location <loc>`.
-3. Put one whole workspace on one machine with `octok branch <branch> --location <loc>`.
+3. Put one whole workspace on one machine with `octok branch <branch> --location <loc>`, or one repository of it with `--location <repo>=<loc>`.
 4. If the ssh key has a passphrase, type it once with `octok set-ssh-passphrase <host>`.
 5. Work as usual: [`octok status`](status.md), [`octok pull`](sync.md), [`octok up`](up.md) and [`octok dev`](dev.md) reach every machine.
 
@@ -22,6 +22,7 @@ For a step by step setup see [Repositories on another machine](../guides/remote-
 
 | Level | Set | Remove |
 |---|---|---|
+| Repository in a workspace | `--location <repo>=<loc>` on the commands of the workspace level, or the answer at a terminal | `octok rm <branch>` |
 | Workspace | `octok branch <branch> --location <loc>`, `octok checkout <branch> --location <loc>`, [`octok pr review --location <loc>`](pr-review.md) | `octok rm <branch>` |
 | Repository | `octok repo add <url> --location <loc>`, `octok repo set <repo> --location <loc>` | `octok repo set <repo> --no-location` |
 | Project | `octok project init <name> --location <loc>`, `octok project set --location <loc>` | `octok project set --no-location` |
@@ -30,18 +31,23 @@ For a step by step setup see [Repositories on another machine](../guides/remote-
 
 ## Rules
 
-- **Levels:** a repository lives at the first location set by its workspace, itself or its project, and on this machine when none is.
+- **Levels:** a repository lives at the first location set for it in its workspace, by its workspace, by itself or by its project, and on this machine when none is.
   `local` counts as a value, so a project on a VM can keep one repository here.
+- **Repeatable `--location`:** `--location <loc>` places the whole workspace, `--location <repo>=<loc>` one repository by key or alias, and they combine.
+  A location given twice to the workspace or to one repository fails with ``the workspace is given more than one location`` or ``` `<repo>` is given more than one location```, before any machine is reached.
 - **Hosts:** `<host>` is any `ssh` destination, such as a `Host` of `~/.ssh/config` or `user@host`, with only letters, digits, `.`, `_`, `-` and `@`, not starting with `-`.
   User, port, key and jump hosts come from `~/.ssh/config`; since `:` always starts the path, give another port its own `Host`.
 - **Asked at a terminal:** `octok project init` and `octok repo add` ask for the location when no flag gives it, listing the machines of `~/.ssh/config` first.
+- **Asked for a new workspace:** when its repositories would live on more than one machine and no `--location` is given, `octok branch`, `octok checkout` and `octok pr review` list where each one would live and ask `Move repos (e.g. <repo>=local) [none]:`.
+  The answer takes the values of `--location`, separated by spaces, and Enter moves none.
 - **Checked when set:** `octok` connects, creates the folder with `mkdir -p` and checks that `git` runs, but not its version, before saving anything.
   The project file keeps the absolute path, such as `location: api-dev-1:/home/ubuntu/.octotask`, so a change of the home moves nothing.
 - **Same layout:** the remote folder holds `cache/<project>/<repo>.git`, `workspaces/<project>/<workspace>/<repo>` and `dev/<project>/<repo>`, like `~/.octotask`.
 - **Workspaces span machines:** a workspace has one folder per machine, and `octok status`, `octok pull` and [`octok rm`](workspaces.md) reach all of them.
   `octok branch` and `octok checkout` list the remote checkouts and print the folder here, or `<host>:<path>` when there is none here.
 - **A workspace with its own location** puts every repository there, cloning it when missing, until `octok rm <branch>`, which deletes the clones made only for it.
-  Changing or adding `--location` on an existing workspace is refused with `workspace ... already exists at <path>`.
+  A repository placed alone is saved only when it would live elsewhere, and its clone is deleted the same way.
+  A `--location` that moves a repository of an existing workspace is refused with `workspace ... already exists at <path>`.
 - **Moving** a repository needs no workspace using it, and a project no workspaces at all: remove them with `octok rm <branch>` first.
   `octok` clones at the new place and checks the base branch first, changing nothing if that fails, then deletes the old clone.
   The [dev changes](dev.md) of the repository are deleted, so save them again from the new machine.
@@ -61,7 +67,7 @@ For a step by step setup see [Repositories on another machine](../guides/remote-
 
 | Exit code | When |
 |---|---|
-| 2 | An invalid location, refused before connecting, or `octok set-ssh-passphrase --json` (`needs_terminal`). |
+| 2 | An invalid location, refused before connecting, a location given twice, or `octok set-ssh-passphrase --json` (`needs_terminal`). |
 | 5 | An existing workspace given another location. |
 | 6 | Moving a project: a repository failed to clone again. |
 | 7 | The machine cannot be reached, or `ssh` cannot log in. |
@@ -143,6 +149,19 @@ workspaces:
     shop-backend (backend)    feat/search  de08597  Fix order totals (5 hours ago)  [not on the remote]
     shop-frontend (frontend)  feat/search  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-agent (agent)        feat/search  a1ea388  Tune the prompt (3 days ago)  [not on the remote]
+```
+
+## Example: one repository of a workspace here
+
+The backend of `feat-local` lives here for this workspace only, and `octok rm` deletes the clone made for it:
+
+```console
+$ octok branch feat/local --location backend=local
+created workspace `feat-local` in shop
+  shop-agent: api-dev-1:/home/ubuntu/work/octok/workspaces/shop/feat-local/shop-agent
+/Users/you/.octotask/workspaces/shop/feat-local
+$ octok rm feat/local
+removed workspace `feat-local` from shop
 ```
 
 ## Example: move a repository and a project

@@ -43,7 +43,7 @@ workspaces:
 - **Isolated workspaces.** Each workspace is a set of `git worktree`s, so features stay open side by side with no stashing.
 - **One command to start everything.** `octok up` starts every repository that has a run command, stops them all at `Ctrl-C`, and saves what each one printed for `octok logs`.
 - **Plain git underneath.** Your own `git`, credentials, SSH config and hooks apply.
-- **Repos on other machines.** A repository can live on a VM reached over `ssh`: `octok` runs the same commands there.
+- **Repos on other machines.** A repository can live on a VM reached over `ssh`: `octok` runs the same commands there, and a new workspace can move any repository to another machine.
 - **Dev changes that follow you.** Local-only edits and files such as `.env` are saved once, put into every new workspace and kept out of every commit.
 - **Ready for coding agents.** Every command prints JSON with `--json`, and a skill teaches an agent to drive `octok`.
 

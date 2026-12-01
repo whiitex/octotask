@@ -371,7 +371,7 @@ fn remote_location(host: &str) -> Location {
 }
 
 #[test]
-fn location_falls_back_from_workspace_to_repo_to_project_to_local() {
+fn location_falls_back_from_repo_in_workspace_to_workspace_to_repo_to_project_to_local() {
     let mut project = Project::new("deeptree", "main").unwrap();
     project
         .add_repo("git@github.com:org/frontend.git", None, None)
@@ -380,9 +380,7 @@ fn location_falls_back_from_workspace_to_repo_to_project_to_local() {
         .add_repo("git@github.com:org/backend.git", None, None)
         .unwrap();
     let location = |project: &Project, key: &str, workspace: Option<&str>| {
-        project
-            .effective_location(&project.repos[key], workspace)
-            .clone()
+        project.effective_location(key, workspace).clone()
     };
     assert_eq!(location(&project, "backend", None), Location::Local);
 
@@ -418,6 +416,25 @@ fn location_falls_back_from_workspace_to_repo_to_project_to_local() {
         remote_location("repo-vm")
     );
 
+    project
+        .set_workspace_repo_location("feat-login", "frontend", Some(remote_location("own-vm")))
+        .unwrap();
+    assert_eq!(
+        location(&project, "frontend", Some("feat-login")),
+        remote_location("own-vm")
+    );
+    assert_eq!(
+        location(&project, "backend", Some("feat-login")),
+        remote_location("workspace-vm")
+    );
+    assert_eq!(
+        location(&project, "frontend", Some("feat-other")),
+        Location::Local
+    );
+    project
+        .set_workspace_repo_location("feat-login", "frontend", None)
+        .unwrap();
+
     project.set_workspace_location("feat-login", None).unwrap();
     assert_eq!(
         location(&project, "backend", Some("feat-login")),
@@ -449,13 +466,17 @@ fn locations_lists_each_machine_of_the_project_once() {
     project
         .set_workspace_location("feat-login", Some(remote_location("other-vm")))
         .unwrap();
+    project
+        .set_workspace_repo_location("feat-cart", "frontend", Some(remote_location("repo-vm")))
+        .unwrap();
 
     assert_eq!(
         project.locations(),
         [
             Location::Local,
             remote_location("vm"),
-            remote_location("other-vm")
+            remote_location("other-vm"),
+            remote_location("repo-vm")
         ]
     );
 }
@@ -577,11 +598,37 @@ fn a_workspace_keeps_its_run_commands_when_its_location_is_cleared() {
         Some("uv run main.py")
     );
     assert_eq!(
-        project.effective_location(&project.repos["backend"], Some("feat-login")),
+        project.effective_location("backend", Some("feat-login")),
         &Location::Local
     );
 
     project.forget_workspace("feat-login");
+    assert!(project.workspaces.is_empty());
+}
+
+#[test]
+fn a_workspace_repo_location_of_an_unknown_repo_is_refused() {
+    let mut project = project_with_backend();
+
+    let err = project
+        .set_workspace_repo_location("feat-login", "nope", Some(Location::Local))
+        .unwrap_err();
+
+    assert!(matches!(err, Error::RepoNotFound(_)), "{err:?}");
+    assert!(project.workspaces.is_empty());
+}
+
+#[test]
+fn clearing_a_workspace_repo_location_forgets_the_workspace_left_empty() {
+    let mut project = project_with_backend();
+    project
+        .set_workspace_repo_location("feat-login", "backend", Some(remote_location("vm")))
+        .unwrap();
+
+    project
+        .set_workspace_repo_location("feat-login", "backend", None)
+        .unwrap();
+
     assert!(project.workspaces.is_empty());
 }
 

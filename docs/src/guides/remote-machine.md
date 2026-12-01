@@ -13,7 +13,7 @@ The examples keep `shop-frontend` on the laptop and `shop-backend` on the machin
    A repository with [log files](../commands/logs.md#rules) needs `rsync` and `find` there too.
 3. If the key has a passphrase, type it once with `octok set-ssh-passphrase api-dev-1`.
 4. Give the repository its [location](../concepts.md#location): `octok repo add <url> --location api-dev-1`, or `octok repo set <repo> --location api-dev-1`.
-   Put a whole project there with `octok project set --location api-dev-1`, or one workspace with `octok branch <branch> --location api-dev-1`.
+   Put a whole project there with `octok project set --location api-dev-1`, one workspace with `octok branch <branch> --location api-dev-1`, or one repository of a workspace with `--location <repo>=api-dev-1`.
 5. Create the workspace as usual with `cd "$(octok branch feat/cart)"`: it gets one folder on each machine.
 6. Work and push in the remote checkout over `ssh api-dev-1`, since that machine has the repository.
    `octok status`, `octok pull` and `octok rm` reach both machines.

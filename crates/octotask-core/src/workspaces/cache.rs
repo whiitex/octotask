@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::adapters::Files;
 use crate::utils::lock_exclusive;
-use crate::{Git, Home, Location, Project, Repo, Result};
+use crate::{Git, Home, Location, Project, Result};
 
 /// Caches left behind by repos that are no longer in the project file, e.g. after renaming a key by hand.
 pub(crate) fn orphan_caches(home: &Home, project: &Project) -> Result<Vec<PathBuf>> {
@@ -38,8 +38,8 @@ pub(crate) struct Cache {
 
 impl Cache {
     /// The cache of a repo where the project keeps it, whatever the workspace.
-    pub(crate) fn of_repo(home: &Home, project: &Project, key: &str, repo: &Repo) -> Self {
-        let location = project.effective_location(repo, None);
+    pub(crate) fn of_repo(home: &Home, project: &Project, key: &str) -> Self {
+        let location = project.effective_location(key, None);
         Self::new(home, location, &project.name, key)
     }
 

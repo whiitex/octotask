@@ -439,7 +439,12 @@ fn locations_are_written_only_when_set_and_survive_a_reload() {
     reg.update_project("deeptree", |p| {
         p.set_location(Some(vm.clone()));
         p.set_repo_location("frontend", Some(octotask_core::Location::Local))?;
-        p.set_workspace_location("feat-login", Some(vm.clone()))
+        p.set_workspace_location("feat-login", Some(vm.clone()))?;
+        p.set_workspace_repo_location(
+            "feat-login",
+            "frontend",
+            Some(octotask_core::Location::Local),
+        )
     })
     .unwrap();
 
@@ -451,15 +456,20 @@ fn locations_are_written_only_when_set_and_survive_a_reload() {
     assert!(raw.contains("    location: local\n"), "{raw}");
     assert!(
         raw.contains(
-            "workspaces:\n  feat-login:\n    location: api-dev-1:/home/ubuntu/.octotask\n"
+            "workspaces:\n  feat-login:\n    location: api-dev-1:/home/ubuntu/.octotask\n    \
+             repos:\n      frontend:\n        location: local\n"
         ),
         "{raw}"
     );
     let loaded = reg.load_project("deeptree").unwrap();
     assert_eq!(loaded.location, Some(vm.clone()));
     assert_eq!(
-        loaded.effective_location(&loaded.repos["backend"], Some("feat-login")),
+        loaded.effective_location("backend", Some("feat-login")),
         &vm
+    );
+    assert_eq!(
+        loaded.effective_location("frontend", Some("feat-login")),
+        &octotask_core::Location::Local
     );
 }
 

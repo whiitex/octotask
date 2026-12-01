@@ -5,7 +5,9 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use octotask_core::{Error, NewRepo, UpEvent, create_workspace, register_repo, start_workspace};
+use octotask_core::{
+    Error, NewRepo, Placement, UpEvent, create_workspace, register_repo, start_workspace,
+};
 
 use super::{Fixture, PROJECT, keep_project_base, refuse_missing_base};
 
@@ -27,7 +29,14 @@ pub(super) fn workspace_with_commands(repos: &[(&str, Option<&str>)]) -> Fixture
                 .try_for_each(|(name, run)| project.set_repo_run(name, *run))
         })
         .unwrap();
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     fx
 }
 
