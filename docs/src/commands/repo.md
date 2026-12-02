@@ -50,14 +50,15 @@ A `<repo>` is a key or an alias.
   Keys and aliases share one namespace, so an alias or a key already used by any repository is refused, and so is an alias equal to its own key.
 - **Base branch:** new branches start from the `--base` of the repository, or else from the one of the project.
   `add` and `set` refuse a base the remote lacks, also after `--url` or `--location`.
-  At a terminal they ask ``branch `develop` is not on the remote of `shop-agent`. Use it as base anyway? [y/N]`` instead, and only `y` or `yes` accepts; with `--json` they never ask.
+  At a terminal they ask ``branch `develop` is not on the remote of `shop-agent`. Use it as base anyway?`` instead, a yes/no question with No as default; with `--json` they never ask.
 - **Location:** without `--location`, a repository follows the project: see [Locations and SSH](locations.md) for the forms and for the location of one workspace.
 - **Questions:** at a terminal, `add` asks for each setting without an option, as in the example below; Enter, or the key, saves no alias, and Enter follows the project for the location and the base.
   The key is never asked, and an unusable one fails before any question.
-  The machines listed are the `Host` names of `~/.ssh/config` and its includes, at most 15 then `... and N more`, without patterns such as `*.example.com`.
+  The machines listed are this machine and the `Host` names of `~/.ssh/config` and its includes, without patterns such as `*.example.com`, then `Another machine…` to type one.
   A remote machine is tried at once, showing the user, address, port and key files `ssh` uses.
-  The branches listed are the default of the remote, the staging branch (`staging`, `stage`, `stg`, `develop`, `development`, `dev`, `next`, `integration`, `preprod`, `pre-prod`) and the 5 other most recent ones.
-  An unusable answer is asked again, and nothing is asked with every option, `--json`, or no terminal.
+  The base branch is asked after the clone: the base of the project first, then the default of the remote, the staging branch (`staging`, `stage`, `stg`, `develop`, `development`, `dev`, `next`, `integration`, `preprod`, `pre-prod`), every other branch with the most recent first, and `Another branch…` to type one.
+  Lists show 7 rows at a time and filter as you type.
+  An unusable answer is asked again, and nothing is asked with every option, `--json`, or when stdin or stderr is not a terminal.
 - **`set`** needs one option at least, and refuses an option with its own `--no-` form, or the same env name set and removed.
   A log path follows the rules of [allowed values](../reference/configuration.md#allowed-values), and one both added and removed is refused.
   A trailing `/` is dropped, so `--log logs/` saves `logs`, and `logs/` and `logs` are one path.
@@ -150,18 +151,11 @@ added `shop-agent` to shop: git@github.com:acme/shop-agent.git
 
 ```text
 $ octok repo add git@github.com:acme/shop-backend.git
-Alias [shop-backend]: backend
-Machines in ~/.ssh/config:
-  api-dev-1
-  bastion
-Location [local, project default]: api-dev-1
-ssh reaches `api-dev-1` as ubuntu@10.0.0.5, port 22, key /Users/you/.ssh/id_ed25519
-Branches on the remote:
-  main (default)
-  staging
-  feat/checkout
-  fix/order-totals
-Base branch [staging, project default]:
+✔ Alias · backend
+✔ Location · api-dev-1
+• ssh reaches `api-dev-1` as ubuntu@10.0.0.5, port 22, key /Users/you/.ssh/id_ed25519
+✔ Cloned shop-backend
+✔ Base branch · staging
 added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
 cloned at api-dev-1:/home/ubuntu/.octotask
 ```

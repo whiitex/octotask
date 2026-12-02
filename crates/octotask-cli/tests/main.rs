@@ -1,5 +1,5 @@
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use assert_cmd::prelude::*;
 use predicates::prelude::*;
-use rexpect::process::WaitStatus;
+use rexpect::process::{Signal, WaitStatus};
 use rexpect::session::{PtySession, spawn_command};
 use tempfile::TempDir;
 
@@ -204,20 +204,62 @@ impl Env {
         fs::read_to_string(self.dir.path().join(relative_path)).unwrap()
     }
 
-    /// Runs `octok` at a terminal, where it asks for what the flags leave out.
+    /// Runs `octok` at a terminal without colours, where it asks for what the flags leave out.
     fn terminal(&self, args: &[&str]) -> PtySession {
-        let mut octok = self.octok(args);
-        octok.env("HOME", self.terminal_home());
-        spawn_command(octok, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+        self.terminal_with(&[], args)
     }
 
     /// Runs `octok` at a terminal with `vars`, such as the ones of a terminal that opens panes.
     fn terminal_with(&self, vars: &[(&str, &str)], args: &[&str]) -> PtySession {
+        let mut octok = self.terminal_command(args);
+        octok.env("NO_COLOR", "1").envs(vars.iter().copied());
+        spawn_command(octok, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+    }
+
+    /// Runs `octok` at a terminal that shows colours.
+    fn terminal_in_color(&self, args: &[&str]) -> PtySession {
+        let mut octok = self.terminal_command(args);
+        octok.env_remove("NO_COLOR");
+        spawn_command(octok, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+    }
+
+    /// Runs `octok` at a colour terminal where `program` waits 5 seconds on each call with `word`.
+    fn terminal_with_slow(&self, program: &str, word: &str, args: &[&str]) -> PtySession {
+        let octok = self.slow_command(program, word, args);
+        spawn_command(octok, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+    }
+
+    /// The command of `octok` in colour where `program` waits 5 seconds on each call with `word`.
+    fn slow_command(&self, program: &str, word: &str, args: &[&str]) -> Command {
+        let mut octok = self.terminal_command(args);
+        let path = octok
+            .get_envs()
+            .find_map(|(name, value)| value.filter(|_| name == "PATH"))
+            .unwrap()
+            .to_owned();
+        let slow_bin = self.machine_file("slow bin");
+        write_slow(&slow_bin, program, word, &path);
+        let mut slow_path = OsString::from(&slow_bin);
+        slow_path.push(":");
+        slow_path.push(path);
+        octok.env("PATH", slow_path).env_remove("NO_COLOR");
+        octok
+    }
+
+    /// Runs `octok` without colours at a terminal `columns` wide.
+    fn terminal_sized(&self, columns: u16, args: &[&str]) -> PtySession {
+        let mut sized = sized(columns, self.terminal_command(args));
+        sized.env("NO_COLOR", "1");
+        spawn_command(sized, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+    }
+
+    fn terminal_command(&self, args: &[&str]) -> Command {
         let mut octok = self.octok(args);
         octok
             .env("HOME", self.terminal_home())
-            .envs(vars.iter().copied());
-        spawn_command(octok, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+            .env("TERM", "xterm-256color")
+            .env("LANG", "C.UTF-8");
+        octok
     }
 
     /// The calls of the fake terminal program that logs to `name`, each split on its tabs.
@@ -268,10 +310,48 @@ const COMMIT_DATE: &str = "2020-01-01T00:00:00Z";
 
 const TERMINAL_TIMEOUT_MS: u64 = 20_000;
 
-/// Types `line` once `octok` has asked `question`.
-fn answer(terminal: &mut PtySession, question: &str, line: &str) {
-    terminal.exp_string(question).unwrap();
-    terminal.send_line(line).unwrap();
+const UP: &str = "\x1b[A";
+const DOWN: &str = "\x1b[B";
+const ENTER: &str = "\r";
+const SPACE: &str = " ";
+const CTRL_C: &str = "\x03";
+
+/// What follows the answer line of a question whose answer only opens another one: it is erased.
+const ANSWER_ERASED: &str = "\x1b[?25h\x1b[1A\r\x1b[2K\x1b[1B\x1b[1A";
+
+/// Types `text` and Enter once `octok` has asked `question`.
+fn type_line(terminal: &mut PtySession, question: &str, text: &str) {
+    expect(terminal, question);
+    press(terminal, &[text, ENTER]);
+}
+
+/// Waits for `text` and returns what the terminal showed before it. rexpect reads each byte
+/// as one char, so `text` is spelled that way and what it read is decoded back.
+fn expect(terminal: &mut PtySession, text: &str) -> String {
+    let as_read: String = text.bytes().map(char::from).collect();
+    decode(&terminal.exp_string(&as_read).unwrap())
+}
+
+/// What rexpect read as one char per byte, back as UTF-8.
+fn decode(read: &str) -> String {
+    let bytes: Vec<u8> = read.chars().map(|c| c as u8).collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Waits until the question that shows `text` is drawn to its last line, and a little more:
+/// a key that comes before the prompt reads it would reach the terminal as a signal.
+fn wait_for_the_whole_question(terminal: &mut PtySession, text: &str) {
+    expect(terminal, text);
+    terminal.exp_string("\n").unwrap();
+    thread::sleep(Duration::from_millis(200));
+}
+
+/// Sends `keys` to the terminal, one after the other.
+fn press(terminal: &mut PtySession, keys: &[&str]) {
+    for key in keys {
+        terminal.send(key).unwrap();
+    }
+    terminal.flush().unwrap();
 }
 
 /// The JSON document that ends what a terminal shows: git writes its progress before it.
@@ -282,7 +362,7 @@ fn last_document(printed: &str) -> serde_json::Value {
 
 /// Waits for `octok` to end well and returns what it still printed.
 fn finish(mut terminal: PtySession) -> String {
-    let printed = terminal.exp_eof().unwrap();
+    let printed = decode(&terminal.exp_eof().unwrap());
     let status = terminal.process().wait().unwrap();
     assert!(
         matches!(status, WaitStatus::Exited(_, 0)),
@@ -2037,17 +2117,27 @@ fn branch_at_a_terminal_asks_where_each_repo_lives_when_they_span_machines() {
     let here = env.workspace_dir("feat-x");
 
     let mut terminal = env.terminal(&["branch", "feat/x"]);
-    terminal
-        .exp_string(&format!(
-            "Repos of `feat-x`:\r\n  frontend       local\r\n  backend (api)  {}\r\n",
-            env.machine_location("vm")
-        ))
-        .unwrap();
-    answer(
+    expect(&mut terminal, "? Repos to move");
+    expect(
         &mut terminal,
-        "Move repos (e.g. api=local) [none]: ",
-        " api=local ",
+        &format!(
+            "❯ ◻ frontend (local)\r\n  ◻ backend (api) ({})\r\n",
+            env.machine_location("vm")
+        ),
     );
+    expect(
+        &mut terminal,
+        "↑↓ move · space toggle · type to filter · enter confirm",
+    );
+    press(&mut terminal, &[DOWN, SPACE, ENTER]);
+    expect(&mut terminal, "✔ Repos to move · backend (api)\r\n");
+    expect(&mut terminal, "? Location of backend (api)");
+    expect(
+        &mut terminal,
+        &format!("❯ {} (current)\r\n  local\r\n", env.machine_location("vm")),
+    );
+    press(&mut terminal, &[DOWN, ENTER]);
+    expect(&mut terminal, "✔ Location of backend (api) · local\r\n");
     finish(terminal);
 
     let branch = ["branch", "--show-current"];
@@ -2061,13 +2151,35 @@ fn branch_at_a_terminal_asks_where_each_repo_lives_when_they_span_machines() {
 }
 
 #[test]
+fn branch_at_a_terminal_answers_with_every_repo_picked_also_out_of_sight() {
+    let env = Env::with_repos(&["r1", "r2", "r3", "r4", "r5", "r6", "r7"]);
+    let url = env.remote("backend");
+    env.octok(&["repo", "add", &url, "--alias", "api", "--location", "vm"])
+        .assert()
+        .success();
+
+    let mut terminal = env.terminal(&["branch", "feat/x"]);
+    wait_for_the_whole_question(&mut terminal, "enter confirm");
+    press(&mut terminal, &[SPACE, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN]);
+    press(&mut terminal, &[DOWN, SPACE, ENTER]);
+    expect(&mut terminal, "✔ Repos to move · r1, backend (api)\r\n");
+    wait_for_the_whole_question(&mut terminal, "? Location of r1");
+    press(&mut terminal, &[CTRL_C]);
+
+    assert_eq!(finish_with_code(terminal).0, 130);
+}
+
+#[test]
 fn branch_at_a_terminal_keeps_the_inherited_locations_on_enter() {
     let env = env_across_machines();
 
     let mut terminal = env.terminal(&["branch", "feat/x"]);
-    answer(&mut terminal, "Move repos (e.g. api=local) [none]: ", "");
-    finish(terminal);
+    wait_for_the_whole_question(&mut terminal, "enter confirm");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "✔ Repos to move · none\r\n");
+    let printed = finish(terminal);
 
+    assert!(!printed.contains("Location of"), "{printed}");
     let there = env.machine_root().join("workspaces/deeptree/feat-x");
     assert!(there.join("backend").is_dir());
     assert!(!env.read("projects/deeptree.yaml").contains("workspaces"));
@@ -2078,18 +2190,53 @@ fn branch_at_a_terminal_asks_again_after_an_answer_it_cannot_use() {
     let env = env_across_machines();
 
     let mut terminal = env.terminal(&["branch", "feat/x"]);
-    answer(
+    wait_for_the_whole_question(&mut terminal, "enter confirm");
+    press(&mut terminal, &[DOWN, SPACE, ENTER]);
+    expect(&mut terminal, "? Location of backend (api)");
+    expect(&mut terminal, "  Another machine…");
+    press(&mut terminal, &[DOWN, DOWN, ENTER]);
+    expect(
         &mut terminal,
-        "Move repos (e.g. api=local) [none]: ",
-        "nope=local",
+        &format!("✔ Location of backend (api) · Another machine…\r\n{ANSWER_ERASED}"),
     );
-    terminal
-        .exp_string("repo `nope` is not registered")
-        .unwrap();
-    answer(&mut terminal, "Move repos (e.g. api=local) [none]: ", "");
+    type_line(&mut terminal, "? Machine", "unreachable");
+    expect(
+        &mut terminal,
+        &format!(
+            "✔ Machine · unreachable\r\n{ANSWER_ERASED}  \
+             ▲ cannot run commands on `unreachable` over ssh"
+        ),
+    );
+    expect(&mut terminal, "? Location of backend (api)");
+    press(&mut terminal, &[DOWN, ENTER]);
+    expect(&mut terminal, "✔ Location of backend (api) · local\r\n");
     finish(terminal);
 
-    assert!(env.workspace_dir("feat-x").join("frontend").is_dir());
+    assert!(env.workspace_dir("feat-x").join("backend").is_dir());
+}
+
+#[test]
+fn ctrl_c_at_the_repos_to_move_or_a_location_creates_nothing() {
+    let env = env_across_machines();
+
+    for answered in [false, true] {
+        let mut terminal = env.terminal(&["branch", "feat/x"]);
+        wait_for_the_whole_question(&mut terminal, "enter confirm");
+        let cancelled = if answered {
+            press(&mut terminal, &[DOWN, SPACE, ENTER]);
+            wait_for_the_whole_question(&mut terminal, "enter select");
+            "✖ Location of backend (api) · cancelled"
+        } else {
+            "✖ Repos to move · cancelled"
+        };
+        press(&mut terminal, &[CTRL_C]);
+        expect(&mut terminal, cancelled);
+        let (code, rest) = finish_with_code(terminal);
+
+        assert_eq!(code, 130, "{rest:?}");
+        assert!(!env.workspace_dir("feat-x").exists());
+        assert!(!env.read("projects/deeptree.yaml").contains("workspaces"));
+    }
 }
 
 #[test]
@@ -2098,7 +2245,7 @@ fn branch_at_a_terminal_asks_nothing_when_every_repo_lives_on_one_machine() {
 
     let printed = finish(env.terminal(&["branch", "feat/x"]));
 
-    assert!(!printed.contains("Move repos"), "{printed}");
+    assert!(!printed.contains("Repos to move"), "{printed}");
     assert!(env.workspace_dir("feat-x").join("backend").is_dir());
 }
 
@@ -2107,9 +2254,9 @@ fn a_terminal_with_a_location_flag_or_an_existing_workspace_asks_nothing() {
     let env = env_across_machines();
 
     let printed = finish(env.terminal(&["branch", "feat/x", "--location", "api=vm"]));
-    assert!(!printed.contains("Move repos"), "{printed}");
+    assert!(!printed.contains("Repos to move"), "{printed}");
     let printed = finish(env.terminal(&["checkout", "feat/x"]));
-    assert!(!printed.contains("Move repos"), "{printed}");
+    assert!(!printed.contains("Repos to move"), "{printed}");
 }
 
 #[test]
@@ -2119,13 +2266,17 @@ fn pr_review_at_a_terminal_asks_where_each_repo_lives_after_the_pull_requests() 
         .assert()
         .success();
 
+    env.write_ssh_config("Host vm\n");
+    env.describe_machine_to_ssh();
+
     let args = ["pr", "review", "--pr", "backend=12"];
     let mut terminal = env.terminal(&args);
-    answer(
-        &mut terminal,
-        "Move repos (e.g. agent=local) [none]: ",
-        "backend=vm",
-    );
+    wait_for_the_whole_question(&mut terminal, "enter confirm");
+    press(&mut terminal, &[DOWN, SPACE, ENTER]);
+    expect(&mut terminal, "✔ Repos to move · backend\r\n");
+    wait_for_the_whole_question(&mut terminal, "? Location of backend");
+    press(&mut terminal, &[DOWN, ENTER]);
+    expect(&mut terminal, "✔ Location of backend · vm\r\n");
     finish(terminal);
 
     let there = env.machine_root().join("workspaces/deeptree/pr-backend-12");
@@ -2189,33 +2340,13 @@ fn unregistering_a_repo_deletes_its_clone_made_for_a_workspace_deleted_by_hand()
 }
 
 #[test]
-fn branch_at_a_terminal_reads_none_spaces_and_a_bare_repo_name() {
-    let env = env_across_machines();
-    let question = "Move repos (e.g. api=local) [none]: ";
-
-    let mut terminal = env.terminal(&["branch", "feat/x"]);
-    answer(&mut terminal, question, "api");
-    terminal
-        .exp_string("invalid location `api`: it names a repo: write `<repo>=<location>`")
-        .unwrap();
-    answer(&mut terminal, question, "none");
-    finish(terminal);
-    assert!(!env.read("projects/deeptree.yaml").contains("workspaces"));
-
-    let mut terminal = env.terminal(&["branch", "feat/y"]);
-    answer(&mut terminal, question, "api = local");
-    finish(terminal);
-    assert!(env.workspace_dir("feat-y").join("backend").is_dir());
-}
-
-#[test]
 fn branch_at_a_terminal_checks_the_branch_name_before_asking() {
     let env = env_across_machines();
 
     let (code, printed) = finish_with_code(env.terminal(&["branch", "bad name"]));
 
     assert_eq!(code, 2, "{printed}");
-    assert!(!printed.contains("Move repos"), "{printed}");
+    assert!(!printed.contains("Repos to move"), "{printed}");
 }
 
 #[test]
@@ -2260,20 +2391,22 @@ fn repo_add_at_a_terminal_asks_for_what_the_flags_leave_out() {
     git(&origin, &["checkout", "--quiet", "main"]);
 
     let mut terminal = env.terminal(&["repo", "add", &url]);
-    answer(&mut terminal, "Alias [frontend]: ", "fe");
-    answer(&mut terminal, "Location [local, project default]: ", "");
-    terminal
-        .exp_string(
-            "Branches on the remote:\r\n  main (default)\r\n  Staging\r\n  develop\r\n  \
-             feat/2026\r\n  feat/2025\r\n  feat/2024\r\n  feat/2023\r\n  feat/2022\r\n  \
-             ... and 1 more\r\n",
-        )
-        .unwrap();
-    answer(
+    type_line(&mut terminal, "? Alias (frontend)", "fe");
+    expect(&mut terminal, "✔ Alias · fe\r\n");
+    expect(&mut terminal, "❯ local (project default)");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "✔ Location · local\r\n");
+    expect(&mut terminal, "✔ Cloned frontend\r\n");
+    expect(
         &mut terminal,
-        "Base branch [main, project default]: ",
-        "develop",
+        "❯ main (project default)\r\n  Staging\r\n  develop\r\n  feat/2026\r\n  \
+         feat/2025\r\n  feat/2024\r\n  feat/2023\r\n",
     );
+    wait_for_the_whole_question(&mut terminal, "enter select  ↓ more");
+    press(&mut terminal, &["dev"]);
+    expect(&mut terminal, "❯ develop");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "✔ Base branch · develop\r\n");
     let printed = finish(terminal);
 
     assert!(
@@ -2300,9 +2433,13 @@ fn repo_add_at_a_terminal_with_enter_on_everything_saves_what_the_flags_would() 
     let url = asked.remote("frontend");
 
     let mut terminal = asked.terminal(&["repo", "add", &url]);
-    for question in ["Alias [frontend]: ", "Location [", "Base branch ["] {
-        answer(&mut terminal, question, "");
-    }
+    type_line(&mut terminal, "? Alias (frontend)", "");
+    expect(&mut terminal, "✔ Alias · frontend\r\n");
+    expect(&mut terminal, "❯ local (project default)");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "❯ main (project default)");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "✔ Base branch · main\r\n");
     finish(terminal);
     plain.octok(&["repo", "add", &url]).assert().success();
 
@@ -2319,42 +2456,59 @@ fn repo_add_at_a_terminal_asks_again_after_an_answer_it_cannot_use() {
     let url = env.remote("backend");
     env.write_ssh_config("Host vm other-vm\nHost *.internal\n");
 
-    let mut terminal = env.terminal(&["repo", "add", &url]);
-    answer(&mut terminal, "Alias [backend]: ", "frontend");
-    terminal
-        .exp_string("alias `frontend` is already used")
-        .unwrap();
-    answer(&mut terminal, "Alias [backend]: ", "backend");
-    terminal
-        .exp_string("Machines in ~/.ssh/config:\r\n  vm\r\n  other-vm\r\n")
-        .unwrap();
-    answer(
+    // Wide enough for the ssh summary, whose key path is in a temporary folder, on one row.
+    let mut terminal = env.terminal_sized(200, &["repo", "add", &url]);
+    type_line(&mut terminal, "? Alias (backend)", "frontend");
+    expect(&mut terminal, "  ▲ alias `frontend` is already used");
+    press(&mut terminal, &[&"\x7f".repeat("frontend".len())]);
+    type_line(&mut terminal, "? Alias (backend)", "be");
+    expect(&mut terminal, "✔ Alias · be\r\n");
+    expect(
         &mut terminal,
-        "Location [local, project default]: ",
-        "unreachable",
+        "❯ local (project default)\r\n  vm\r\n  other-vm\r\n  Another machine…\r\n",
     );
-    terminal
-        .exp_string("cannot run commands on `unreachable` over ssh")
-        .unwrap();
-    answer(&mut terminal, "Location [local, project default]: ", "vm");
+    press(&mut terminal, &[DOWN, DOWN, DOWN, ENTER]);
+    expect(
+        &mut terminal,
+        &format!("✔ Location · Another machine…\r\n{ANSWER_ERASED}"),
+    );
+    type_line(&mut terminal, "? Machine", "unreachable");
+    expect(
+        &mut terminal,
+        &format!(
+            "✔ Machine · unreachable\r\n{ANSWER_ERASED}  \
+             ▲ cannot run commands on `unreachable` over ssh"
+        ),
+    );
+    expect(&mut terminal, "❯ local (project default)");
+    press(&mut terminal, &[DOWN, ENTER]);
     terminal
         .exp_string(&format!(
             "ssh reaches `vm` as ubuntu@10.0.0.5, port 2222, key {}",
             key.display()
         ))
         .unwrap();
-    answer(
+    expect(&mut terminal, "✔ Cloned backend\r\n");
+    expect(
         &mut terminal,
-        "Base branch [main, project default]: ",
-        "not a branch",
+        "❯ main (project default)\r\n  Another branch…\r\n",
     );
-    terminal
-        .exp_string("invalid branch `not a branch`")
-        .unwrap();
-    answer(&mut terminal, "Base branch [main, project default]: ", "");
+    press(&mut terminal, &[DOWN, ENTER]);
+    expect(
+        &mut terminal,
+        &format!("✔ Base branch · Another branch…\r\n{ANSWER_ERASED}"),
+    );
+    type_line(&mut terminal, "? Branch", "not a branch");
+    expect(&mut terminal, "  ▲ invalid branch `not a branch`");
+    press(&mut terminal, &[&"\x7f".repeat("not a branch".len())]);
+    type_line(&mut terminal, "? Branch", "main");
+    expect(&mut terminal, "✔ Branch · main\r\n");
     let printed = finish(terminal);
 
-    assert!(printed.contains("added `backend` to deeptree"), "{printed}");
+    assert!(
+        printed.contains("added `backend (be)` to deeptree"),
+        "{printed}"
+    );
     assert!(
         env.machine_root()
             .join("cache/deeptree/backend.git")
@@ -2376,12 +2530,14 @@ fn repo_add_at_a_terminal_never_asks_for_the_name() {
         "{printed}"
     );
     assert!(printed.contains("--name"), "{printed}");
-    assert!(!printed.contains("]: "), "{printed}");
+    assert!(!printed.contains("? "), "{printed}");
 
     let mut terminal = env.terminal(&["repo", "add", &url, "--name", "second"]);
-    for question in ["Alias [second]: ", "Location [", "Base branch ["] {
-        answer(&mut terminal, question, "");
-    }
+    type_line(&mut terminal, "? Alias (second)", "");
+    expect(&mut terminal, "❯ local (project default)");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "❯ main (project default)");
+    press(&mut terminal, &[ENTER]);
     let printed = finish(terminal);
     assert!(printed.contains("added `second` to deeptree"), "{printed}");
 }
@@ -2409,11 +2565,53 @@ fn repo_add_at_a_terminal_with_every_flag_asks_nothing() {
     ]);
     let printed = finish(terminal);
 
-    assert!(!printed.contains("]: "), "{printed}");
+    assert!(!printed.contains("? "), "{printed}");
     assert!(
         printed.contains("added `dashboard (fe)` to deeptree"),
         "{printed}"
     );
+}
+
+#[test]
+fn repo_add_at_a_terminal_shows_a_spinner_instead_of_git_progress() {
+    let env = Env::new();
+    env.octok(&["project", "init", "deeptree", "--base", "main"])
+        .assert()
+        .success();
+    let url = env.remote_with_branch("frontend", "develop");
+
+    let printed = finish(env.terminal(&[
+        "repo",
+        "add",
+        &url,
+        "--alias",
+        "fe",
+        "--base",
+        "main",
+        "--location",
+        "local",
+    ]));
+
+    assert!(printed.contains("✔ Cloned frontend\r\n"), "{printed}");
+    assert!(!printed.contains("[new branch]"), "{printed}");
+    assert!(!printed.contains("From "), "{printed}");
+}
+
+#[test]
+fn repo_add_at_a_terminal_says_which_clone_failed() {
+    let env = Env::with_repos(&[]);
+    let url = env.remote_url("missing");
+
+    let terminal = env.terminal(&["repo", "add", &url, "--alias", "m", "--location", "local"]);
+    let (code, printed) = finish_with_code(terminal);
+
+    assert_eq!(code, 1, "{printed}");
+    assert!(
+        printed.contains("✖ Could not clone missing\r\n"),
+        "{printed}"
+    );
+    assert!(printed.contains("error: "), "{printed}");
+    assert!(printed.contains("git fetch"), "{printed}");
 }
 
 #[test]
@@ -2423,51 +2621,203 @@ fn repo_add_at_a_terminal_asks_before_using_a_base_missing_on_the_remote() {
         .assert()
         .success();
     let url = env.remote("frontend");
-    let flags = ["--name", "frontend", "--alias", "fe", "--location", "local"];
-    let add = |base: &str| {
-        let mut args = vec!["repo", "add", url.as_str(), "--base", base];
-        args.extend(flags);
-        env.terminal(&args)
-    };
+    let flags = ["--alias", "fe", "--location", "local"];
+    let question =
+        "? branch `release` is not on the remote of `frontend`. Use it as base\r\n  anyway?";
 
-    let mut terminal = add("develop");
-    answer(&mut terminal, "Use it as base anyway? [y/N] ", "n");
-    terminal
-        .exp_string("has no branch `develop` on its remote")
-        .unwrap();
-    terminal.exp_eof().unwrap();
+    let mut terminal = env.terminal(&[&["repo", "add", url.as_str()], &flags[..]].concat());
+    expect(&mut terminal, "  Another branch…\r\n");
+    press(&mut terminal, &[DOWN, ENTER]);
+    type_line(&mut terminal, "? Branch", "release");
+    expect(&mut terminal, question);
+    expect(&mut terminal, "No");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "has no branch `release` on its remote");
+    let (code, printed) = finish_with_code(terminal);
+    assert_eq!(code, 3, "{printed}");
     assert!(!env.read("projects/deeptree.yaml").contains("frontend"));
+    assert!(!env.dir.path().join("cache/deeptree/frontend.git").exists());
 
-    let mut terminal = add("develop");
-    answer(&mut terminal, "Use it as base anyway? [y/N] ", "y");
+    let mut terminal = env.terminal(
+        &[
+            &["repo", "add", url.as_str(), "--base", "release"],
+            &flags[..],
+        ]
+        .concat(),
+    );
+    wait_for_the_whole_question(&mut terminal, question);
+    press(&mut terminal, &["y"]);
+    expect(&mut terminal, "Use it as base\r\n  anyway? · Yes\r\n");
     finish(terminal);
-    assert!(env.read("projects/deeptree.yaml").contains("base: develop"));
+    assert!(env.read("projects/deeptree.yaml").contains("base: release"));
+}
+
+#[test]
+fn repo_add_at_a_terminal_checks_the_flags_before_asking() {
+    let env = Env::with_repos(&["frontend"]);
+    let url = env.remote("backend");
+
+    let (code, printed) =
+        finish_with_code(env.terminal(&["repo", "add", &url, "--base", "not a branch"]));
+    assert_eq!(code, 2, "{printed}");
+    assert!(
+        printed.contains("error: invalid branch `not a branch`"),
+        "{printed}"
+    );
+
+    let (code, used) =
+        finish_with_code(env.terminal(&["repo", "add", &url, "--alias", "frontend"]));
+    assert_eq!(code, 5, "{used}");
+    assert!(
+        used.contains("error: alias `frontend` is already used"),
+        "{used}"
+    );
+
+    for shown in [printed, used] {
+        assert!(!shown.contains("? "), "{shown}");
+        assert!(!shown.contains("Cloning"), "{shown}");
+        assert!(!shown.contains("Could not clone"), "{shown}");
+    }
+    assert!(!env.dir.path().join("cache/deeptree/backend.git").exists());
+}
+
+#[test]
+fn repo_set_at_a_terminal_asks_before_using_a_base_missing_on_the_remote() {
+    let env = Env::with_repos(&["frontend"]);
+    let question =
+        "? branch `release` is not on the remote of `frontend`. Use it as base\r\n  anyway?";
+
+    let mut terminal = env.terminal(&["repo", "set", "frontend", "--base", "release"]);
+    wait_for_the_whole_question(&mut terminal, question);
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "Use it as base\r\n  anyway? · No\r\n");
+    let (code, printed) = finish_with_code(terminal);
+    assert_eq!(code, 3, "{printed}");
+    assert!(
+        printed.contains("has no branch `release` on its remote"),
+        "{printed}"
+    );
+    assert!(!env.read("projects/deeptree.yaml").contains("release"));
+
+    let mut terminal = env.terminal(&["repo", "set", "frontend", "--base", "release"]);
+    wait_for_the_whole_question(&mut terminal, question);
+    press(&mut terminal, &["y"]);
+    expect(&mut terminal, "Use it as base\r\n  anyway? · Yes\r\n");
+    finish(terminal);
+    assert!(env.read("projects/deeptree.yaml").contains("base: release"));
+}
+
+#[test]
+fn ctrl_c_at_the_base_question_leaves_no_clone() {
+    let env = Env::with_repos(&[]);
+    let url = env.remote("frontend");
+
+    let mut terminal = env.terminal(&["repo", "add", &url, "--alias", "fe", "--location", "local"]);
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[CTRL_C]);
+    expect(&mut terminal, "✖ Base branch · cancelled");
+    let (code, rest) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{rest:?}");
+    assert!(!rest.contains("error:"), "{rest:?}");
+    assert_eq!(
+        env.json(&["repo", "ls", "--json"])["repos"],
+        serde_json::json!([])
+    );
+    assert!(!env.dir.path().join("cache/deeptree/frontend.git").exists());
+}
+
+#[test]
+fn ctrl_c_while_cloning_leaves_the_cursor_visible_and_nothing_registered() {
+    let env = Env::with_repos(&[]);
+    let url = env.remote("frontend");
+
+    let args = ["repo", "add", &url, "--alias", "fe", "--location", "local"];
+    let mut terminal = env.terminal_with_slow("git", "fetch", &args);
+    expect(&mut terminal, "Cloning frontend…");
+    press(&mut terminal, &[CTRL_C]);
+    let (code, rest) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{rest:?}");
+    assert!(
+        rest.ends_with("\r\x1b[2K\x1b[31m✖ Cloning frontend… · cancelled\x1b[0m\r\n\x1b[?25h"),
+        "{rest:?}"
+    );
+    assert!(!rest.contains("^C"), "{rest:?}");
+    assert!(!rest.contains("error:"), "{rest:?}");
+    assert_eq!(
+        env.json(&["repo", "ls", "--json"])["repos"],
+        serde_json::json!([])
+    );
+    assert!(!env.dir.path().join("cache/deeptree/frontend.git").exists());
+    env.octok(&["repo", "add", &url]).assert().success();
+}
+
+/// A `program` in `bin` that waits 5 seconds on each call with `word`, then runs the one of `path`.
+/// `octok` run by a shell that first makes the terminal `columns` wide.
+fn sized(columns: u16, octok: Command) -> Command {
+    let mut sized = Command::new("sh");
+    sized
+        .args(["-c", "stty cols \"$0\" rows 40 && exec \"$@\""])
+        .arg(columns.to_string())
+        .arg(octok.get_program())
+        .args(octok.get_args());
+    for (name, value) in octok.get_envs() {
+        match value {
+            Some(value) => sized.env(name, value),
+            None => sized.env_remove(name),
+        };
+    }
+    sized
+}
+
+fn write_slow(bin: &Path, program: &str, word: &str, path: &OsStr) {
+    let real = Command::new("sh")
+        .args(["-c", &format!("command -v {program}")])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    let real = String::from_utf8(real.stdout).unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" {word} \"*) sleep 5 ;; esac\nexec '{}' \"$@\"\n",
+        real.trim()
+    );
+    fs::create_dir_all(bin).unwrap();
+    let fake = bin.join(program);
+    fs::write(&fake, script).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
 fn project_init_at_a_terminal_asks_for_the_base_and_the_location() {
     let env = Env::new();
-    env.describe_machine_to_ssh();
+    let key = env.describe_machine_to_ssh();
+    env.write_ssh_config("Host vm other-vm\nHost *.internal\n");
 
-    env.write_ssh_config("Host vm\n");
-
-    let mut terminal = env.terminal(&["project", "init", "deeptree"]);
-    answer(&mut terminal, "Base branch [staging]: ", "not a branch");
+    // Wide enough for the ssh summary, whose key path is in a temporary folder, on one row.
+    let mut terminal = env.terminal_sized(200, &["project", "init", "deeptree"]);
+    type_line(&mut terminal, "? Base branch (staging)", "not a branch");
+    expect(&mut terminal, "  ▲ invalid branch `not a branch`");
+    press(&mut terminal, &[&"\x7f".repeat("not a branch".len())]);
+    type_line(&mut terminal, "? Base branch (staging)", "main");
+    expect(&mut terminal, "✔ Base branch · main");
+    expect(
+        &mut terminal,
+        "❯ local (default)\r\n  vm\r\n  other-vm\r\n  Another machine…\r\n",
+    );
+    expect(&mut terminal, "↑↓ move · type to filter · enter select");
+    press(&mut terminal, &[DOWN, ENTER]);
+    expect(&mut terminal, "✔ Location · vm");
     terminal
-        .exp_string("invalid branch `not a branch`")
-        .unwrap();
-    answer(&mut terminal, "Base branch [staging]: ", "");
-    terminal
-        .exp_string("Machines in ~/.ssh/config:\r\n  vm\r\n")
-        .unwrap();
-    answer(&mut terminal, "Location [local]: ", "vm");
-    terminal
-        .exp_string("ssh reaches `vm` as ubuntu@10.0.0.5")
+        .exp_string(&format!(
+            "ssh reaches `vm` as ubuntu@10.0.0.5, port 2222, key {}",
+            key.display()
+        ))
         .unwrap();
     let printed = finish(terminal);
 
     assert!(
-        printed.contains("created project `deeptree` (base: staging)"),
+        printed.contains("created project `deeptree` (base: main)"),
         "{printed}"
     );
     assert!(
@@ -2475,6 +2825,86 @@ fn project_init_at_a_terminal_asks_for_the_base_and_the_location() {
         "{printed}"
     );
     assert!(env.machine_root().is_dir());
+}
+
+#[test]
+fn project_init_at_a_terminal_types_another_machine() {
+    let env = Env::new();
+    env.describe_machine_to_ssh();
+    env.write_ssh_config("Host vm\n");
+
+    let mut terminal = env.terminal(&["project", "init", "deeptree"]);
+    type_line(&mut terminal, "? Base branch (staging)", "");
+    expect(&mut terminal, "  Another machine…\r\n");
+    press(&mut terminal, &[DOWN, DOWN, ENTER]);
+    expect(
+        &mut terminal,
+        &format!("✔ Location · Another machine…\r\n{ANSWER_ERASED}"),
+    );
+    type_line(&mut terminal, "? Machine", "  ");
+    expect(
+        &mut terminal,
+        "  ▲ invalid location ``: the host is missing",
+    );
+    press(&mut terminal, &["\x7f\x7f"]);
+    type_line(&mut terminal, "? Machine", "vm:projects");
+    expect(&mut terminal, "✔ Machine · vm:projects");
+    terminal.exp_string("ssh reaches `vm` as ubuntu@").unwrap();
+    let printed = finish(terminal);
+
+    let location = format!("vm:{}", env.machine_home().join("projects").display());
+    assert!(
+        printed.contains(&format!("its repos live at {location}")),
+        "{printed}"
+    );
+}
+
+#[test]
+fn project_init_at_a_terminal_asks_the_location_again_when_a_machine_is_unreachable() {
+    let env = Env::new();
+    env.describe_machine_to_ssh();
+    env.write_ssh_config("Host unreachable vm\n");
+
+    let mut terminal = env.terminal(&["project", "init", "deeptree"]);
+    type_line(&mut terminal, "? Base branch (staging)", "");
+    expect(&mut terminal, "  Another machine…\r\n");
+    press(&mut terminal, &[DOWN, ENTER]);
+    expect(&mut terminal, "✔ Location · unreachable");
+    expect(
+        &mut terminal,
+        "  ▲ cannot run commands on `unreachable` over ssh",
+    );
+    expect(
+        &mut terminal,
+        "❯ local (default)\r\n  unreachable\r\n  vm\r\n",
+    );
+    press(&mut terminal, &[DOWN, DOWN, ENTER]);
+    expect(&mut terminal, "✔ Location · vm");
+    let printed = finish(terminal);
+
+    assert!(
+        printed.contains(&format!("its repos live at {}", env.machine_location("vm"))),
+        "{printed}"
+    );
+}
+
+#[test]
+fn project_init_at_a_terminal_with_no_ssh_config_lists_local_and_another_machine() {
+    let env = Env::new();
+
+    let mut terminal = env.terminal(&["project", "init", "deeptree"]);
+    type_line(&mut terminal, "? Base branch (staging)", "   ");
+    expect(&mut terminal, "✔ Base branch · staging\r\n");
+    expect(
+        &mut terminal,
+        "❯ local (default)\r\n  Another machine…\r\n  ↑↓ move",
+    );
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "✔ Location · local");
+    let printed = finish(terminal);
+
+    assert!(printed.contains("(base: staging)"), "{printed}");
+    assert!(!env.read("projects/deeptree.yaml").contains("location"));
 }
 
 #[test]
@@ -2510,6 +2940,88 @@ fn project_init_without_a_terminal_uses_staging_and_this_machine() {
     let project = env.read("projects/deeptree.yaml");
     assert!(project.contains("base: staging"), "{project}");
     assert!(!project.contains("location"), "{project}");
+}
+
+#[test]
+fn ctrl_c_at_a_question_ends_with_a_red_line_and_creates_nothing() {
+    let env = Env::new();
+
+    let mut terminal = env.terminal_in_color(&["project", "init", "deeptree"]);
+    wait_for_the_whole_question(&mut terminal, "Base branch");
+    press(&mut terminal, &[CTRL_C]);
+    expect(&mut terminal, "\x1b[31m✖ Base branch · cancelled\x1b[0m");
+    let (code, rest) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{rest:?}");
+    assert!(rest.ends_with("\x1b[?25h"), "{rest:?}");
+    assert!(!rest.contains("error:"), "{rest:?}");
+    assert!(!env.dir.path().join("projects/deeptree.yaml").exists());
+}
+
+#[test]
+fn sigint_at_a_question_shows_the_cursor_again_and_creates_nothing() {
+    let env = Env::new();
+
+    let mut terminal = env.terminal(&["project", "init", "deeptree"]);
+    wait_for_the_whole_question(&mut terminal, "? Base branch (staging)");
+    terminal.process_mut().signal(Signal::SIGINT).unwrap();
+    let (code, rest) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{rest:?}");
+    assert!(rest.ends_with("\x1b[?25h"), "{rest:?}");
+    assert!(!rest.contains("error:"), "{rest:?}");
+    assert!(!env.dir.path().join("projects/deeptree.yaml").exists());
+}
+
+#[test]
+fn project_init_at_a_terminal_without_stderr_asks_nothing() {
+    let env = Env::new();
+    let stderr = fs::File::create(env.machine_file("stderr.log")).unwrap();
+
+    let mut octok = env.terminal_command(&["project", "init", "deeptree"]);
+    octok.stderr(stderr);
+    let printed = finish(spawn_command(octok, Some(TERMINAL_TIMEOUT_MS)).unwrap());
+
+    assert!(
+        printed.contains("created project `deeptree` (base: staging)"),
+        "{printed}"
+    );
+    assert!(!env.read("projects/deeptree.yaml").contains("location"));
+    assert_eq!(
+        fs::read_to_string(env.machine_file("stderr.log")).unwrap(),
+        ""
+    );
+}
+
+#[test]
+fn no_color_at_a_terminal_prints_no_colour() {
+    let env = Env::new();
+
+    let mut terminal = env.terminal(&["project", "init", "deeptree"]);
+    let mut shown = expect(&mut terminal, "? Base branch (staging)");
+    press(&mut terminal, &[ENTER]);
+    shown += &expect(&mut terminal, "❯ local (default)");
+    press(&mut terminal, &[ENTER]);
+    shown += &finish(terminal);
+
+    let colour = predicate::str::is_match("\x1b\\[[0-9;]*m").unwrap();
+    assert!(!colour.eval(&shown), "{shown:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_without_utf8_shows_ascii_symbols() {
+    let env = Env::new();
+
+    let mut terminal = env.terminal_with(&[("LANG", "C")], &["project", "init", "deeptree"]);
+    type_line(&mut terminal, "? Base branch (staging)", "main");
+    terminal.exp_string("v Base branch - main").unwrap();
+    terminal.exp_string("> local (default)").unwrap();
+    terminal
+        .exp_string("up/down move - type to filter - enter select")
+        .unwrap();
+    press(&mut terminal, &[ENTER]);
+    finish(terminal);
 }
 
 /// Prints `ready` once it has started a `sleep` and written its pid to `sleep.pid`.
@@ -3665,7 +4177,7 @@ fn env_with_two_printing_repos(frontend_exit: u8) -> Env {
 
 /// Waits for `octok` to end and returns its exit code and what it printed.
 fn finish_with_code(mut terminal: PtySession) -> (i32, String) {
-    let printed = terminal.exp_eof().unwrap();
+    let printed = decode(&terminal.exp_eof().unwrap());
     match terminal.process().wait().unwrap() {
         WaitStatus::Exited(_, code) => (code, printed),
         status => panic!("{status:?}: {printed}"),
@@ -4825,31 +5337,65 @@ fn pr_review_at_a_terminal_asks_what_to_take_for_each_repo() {
     env.pull_request("backend", 13, "patch-1", true);
 
     let mut terminal = env.terminal(&["pr", "review"]);
-    answer(
+    expect(&mut terminal, "✔ No open pull requests of frontend\r\n");
+    expect(&mut terminal, "? Pull request of frontend");
+    expect(
         &mut terminal,
-        "No open pull requests of frontend.\r\n\
-         Pull request or branch of frontend [none, base `main`]: ",
-        "",
+        "  Another branch…\r\n❯ None, stay on base `main`\r\n",
     );
-    terminal
-        .exp_string(
-            "Open pull requests of backend:\r\n  \
-             #12  Change 12  (feat/login, alice)\r\n  \
-             #13  Change 13  (patch-1, alice, from a fork)\r\n",
-        )
-        .unwrap();
-    let backend = "Pull request or branch of backend [none, base `main`]: ";
-    answer(&mut terminal, backend, "13");
-    terminal
-        .exp_string("pull request #13 of `backend` comes from a fork")
-        .unwrap();
-    answer(&mut terminal, backend, "#12");
-    let agent = "Pull request or branch of agent [none, base `main`]: ";
-    answer(&mut terminal, agent, "fix/nope");
-    terminal
-        .exp_string("repo `agent` has no branch `fix/nope` on its remote")
-        .unwrap();
-    answer(&mut terminal, agent, "fix/prompt");
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[ENTER]);
+    expect(
+        &mut terminal,
+        "✔ Pull request of frontend · None, stay on base `main`\r\n",
+    );
+    expect(&mut terminal, "✔ 2 open pull requests of backend\r\n");
+    expect(
+        &mut terminal,
+        "  #12  Change 12 (feat/login, alice)\r\n  \
+         #13  Change 13 (patch-1, alice, from a fork)\r\n  \
+         Another branch…\r\n\
+         ❯ None, stay on base `main`\r\n",
+    );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[UP, UP, ENTER]);
+    expect(
+        &mut terminal,
+        &format!(
+            "✔ Pull request of backend · #13 Change 13\r\n{ANSWER_ERASED}  \
+             ▲ pull request #13 of `backend` comes from a fork: octok can only review a\r\n    \
+             branch of the repo itself\r\n"
+        ),
+    );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[UP, UP, UP, ENTER]);
+    expect(
+        &mut terminal,
+        "✔ Pull request of backend · #12 Change 12\r\n",
+    );
+    expect(
+        &mut terminal,
+        "• backend: pull request #12 is the branch `feat/login`\r\n",
+    );
+    expect(&mut terminal, "✔ No open pull requests of agent\r\n");
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[UP, ENTER]);
+    expect(
+        &mut terminal,
+        &format!("✔ Pull request of agent · Another branch…\r\n{ANSWER_ERASED}"),
+    );
+    type_line(&mut terminal, "? Branch of agent", "fix/nope");
+    expect(
+        &mut terminal,
+        &format!(
+            "✔ Branch of agent · fix/nope\r\n{ANSWER_ERASED}  \
+             ▲ repo `agent` has no branch `fix/nope` on its remote\r\n"
+        ),
+    );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[UP, ENTER]);
+    type_line(&mut terminal, "? Branch of agent", "fix/prompt");
+    expect(&mut terminal, "✔ Branch of agent · fix/prompt\r\n");
     let printed = finish(terminal);
 
     assert!(
@@ -4867,35 +5413,41 @@ fn pr_review_at_a_terminal_with_nothing_chosen_creates_nothing() {
     let env = Env::with_repos(&["frontend"]);
 
     let mut terminal = env.terminal(&["pr", "review"]);
-    answer(
+    expect(&mut terminal, "✔ No open pull requests of frontend\r\n");
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[ENTER]);
+    expect(
         &mut terminal,
-        "Pull request or branch of frontend [none, base `main`]: ",
-        "",
+        "✔ Pull request of frontend · None, stay on base `main`\r\n",
     );
-    terminal.exp_string("error: nothing to review").unwrap();
+    expect(&mut terminal, "error: nothing to review");
     terminal.exp_eof().unwrap();
 
     assert!(!env.dir.path().join("workspaces").exists());
 }
 
 #[test]
-fn pr_review_lists_pull_requests_in_one_readable_line_each() {
+fn pr_review_lists_a_long_or_hostile_title_on_one_line() {
     let env = Env::with_repos(&["backend"]);
-    let long_title = "Rework the whole login flow ".repeat(5);
-    for (number, title, author) in [
+    let title = format!(
+        "Fix\u{1b}[31m the\tcolours of {}",
+        "the whole login flow ".repeat(10)
+    );
+    for (number, title, author, from_fork) in [
         (
             7,
-            "Fix\u{1b}[31m the\r\ncolours",
+            "Fix the colours",
             serde_json::json!({"login": "bob"}),
+            false,
         ),
-        (120, long_title.as_str(), serde_json::Value::Null),
+        (120, title.as_str(), serde_json::Value::Null, true),
     ] {
         let pull_request = serde_json::json!({
             "number": number,
             "title": title,
             "headRefName": "feat/x",
             "author": author,
-            "isCrossRepository": false,
+            "isCrossRepository": from_fork,
         });
         env.gh_file(
             "backend",
@@ -4904,20 +5456,201 @@ fn pr_review_lists_pull_requests_in_one_readable_line_each() {
         );
     }
 
-    let mut terminal = env.terminal(&["pr", "review"]);
-    terminal
-        .exp_string(
-            "Open pull requests of backend:\r\n  \
-             #120  Rework the whole login flow Rework the whole login flow Rework the wh...  \
-             (feat/x)\r\n  \
-             #7    Fix [31m the  colours  (feat/x, bob)\r\n",
-        )
-        .unwrap();
-    answer(
+    let mut terminal = env.terminal_sized(200, &["pr", "review"]);
+    let shown = expect(
         &mut terminal,
-        "Pull request or branch of backend [none, base `main`]: ",
-        "",
+        "  #120  Fix [31m the colours of the whole login flow the whole login flow the... \
+         (feat/x, from a fork)\r\n  \
+         #7    Fix the colours (feat/x, bob)\r\n",
     );
+    assert!(!shown.contains("\u{1b}[31m"), "{shown:?}");
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "error: nothing to review");
+    terminal.exp_eof().unwrap();
+}
+
+#[test]
+fn pr_review_fits_each_pull_request_on_one_row_of_the_terminal() {
+    let env = Env::with_repos(&["backend"]);
+    let title = "Rework the session handling so that tokens are refreshed before expiry.x";
+    assert_eq!(title.len(), 72);
+    for (number, title, author, from_fork) in [
+        (7, "Fix typo", serde_json::json!({"login": "bob"}), false),
+        (120, title, serde_json::Value::Null, true),
+    ] {
+        let pull_request = serde_json::json!({
+            "number": number,
+            "title": title,
+            "headRefName": "feat/x",
+            "author": author,
+            "isCrossRepository": from_fork,
+        });
+        env.gh_file(
+            "backend",
+            &format!("{number}.json"),
+            &pull_request.to_string(),
+        );
+    }
+
+    let mut terminal = env.terminal_sized(80, &["pr", "review"]);
+    // 79 columns: the title gives way to the hint, and the short one keeps all of it.
+    expect(
+        &mut terminal,
+        "  #120  Rework the session handling so that tokens are... (feat/x, from a fork)\r\n  \
+         #7    Fix typo (feat/x, bob)\r\n",
+    );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[UP, UP, UP, ENTER]);
+    // The answer takes two rows of 80 columns, and both are erased.
+    expect(
+        &mut terminal,
+        "✔ Pull request of backend · #120 Rework the session handling so that tokens\r\n  \
+         are...\r\n\
+         \x1b[?25h\x1b[2A\r\x1b[2K\x1b[1B\r\x1b[2K\x1b[1B\x1b[2A  \
+         ▲ pull request #120 of `backend` comes from a fork: octok can only review a\r\n    \
+         branch of the repo itself\r\n",
+    );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "error: nothing to review");
+    terminal.exp_eof().unwrap();
+}
+
+#[test]
+fn a_refusal_wraps_between_words_under_its_text_in_a_narrow_terminal() {
+    let env = Env::with_a_pull_request();
+    env.pull_request("backend", 13, "patch-1", true);
+
+    let mut terminal = env.terminal_sized(40, &["pr", "review"]);
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "? Pull request of backend");
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[UP, UP, ENTER]);
+    expect(
+        &mut terminal,
+        "✔ Pull request of backend · #13 Change\r\n  13\r\n\
+         \x1b[?25h\x1b[2A\r\x1b[2K\x1b[1B\r\x1b[2K\x1b[1B\x1b[2A  \
+         ▲ pull request #13 of `backend` comes\r\n    \
+         from a fork: octok can only review a\r\n    \
+         branch of the repo itself\r\n",
+    );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[CTRL_C]);
+    let (code, _) = finish_with_code(terminal);
+
+    assert_eq!(code, 130);
+}
+
+#[test]
+fn a_refusal_breaks_only_at_spaces_in_a_narrow_terminal() {
+    let env = Env::with_a_pull_request();
+
+    let mut terminal = env.terminal_sized(40, &["pr", "review"]);
+    for repo in ["frontend", "backend"] {
+        expect(&mut terminal, &format!("? Pull request of {repo}"));
+        wait_for_the_whole_question(&mut terminal, "enter select");
+        press(&mut terminal, &[ENTER]);
+    }
+    expect(&mut terminal, "? Pull request of agent");
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[UP, ENTER]);
+    type_line(&mut terminal, "? Branch of agent", "fix/nope");
+    expect(
+        &mut terminal,
+        "  ▲ repo `agent` has no branch\r\n    `fix/nope` on its remote\r\n",
+    );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[CTRL_C]);
+    let (code, _) = finish_with_code(terminal);
+
+    assert_eq!(code, 130);
+}
+
+#[test]
+fn a_key_hint_wraps_between_keys_in_a_narrow_terminal() {
+    let env = Env::new();
+    let mut terminal = env.terminal_sized(40, &["project", "init", "deeptree"]);
+    type_line(&mut terminal, "? Base branch", "");
+    expect(
+        &mut terminal,
+        "  ↑↓ move · type to filter\r\n  enter select\r\n",
+    );
+    press(&mut terminal, &[CTRL_C]);
+    assert_eq!(finish_with_code(terminal).0, 130);
+
+    let env = env_across_machines();
+    let mut terminal = env.terminal_sized(40, &["branch", "feat/x"]);
+    expect(
+        &mut terminal,
+        "  ↑↓ move · space toggle\r\n  type to filter · enter confirm\r\n",
+    );
+    press(&mut terminal, &[CTRL_C]);
+    assert_eq!(finish_with_code(terminal).0, 130);
+}
+
+#[test]
+fn a_long_question_and_its_answer_wrap_between_words_in_a_narrow_terminal() {
+    let env = Env::new();
+    env.octok(&["project", "init", "deeptree", "--base", "main"])
+        .assert()
+        .success();
+    let url = env.remote("frontend");
+    let args = ["repo", "add", url.as_str(), "--alias", "fe"];
+    let args = [&args[..], &["--location", "local", "--base", "release"]].concat();
+    let question = "? branch `release` is not on the remote\r\n  \
+                    of `frontend`. Use it as base\r\n  \
+                    anyway? (y/n) › No\r\n";
+
+    let mut terminal = env.terminal_sized(40, &args);
+    expect(&mut terminal, question);
+    thread::sleep(Duration::from_millis(200));
+    press(&mut terminal, &[CTRL_C]);
+    expect(
+        &mut terminal,
+        "✖ branch `release` is not on the remote\r\n  \
+         of `frontend`. Use it as base\r\n  \
+         anyway? · cancelled\r\n",
+    );
+    assert_eq!(finish_with_code(terminal).0, 130);
+
+    let mut terminal = env.terminal_sized(40, &args);
+    expect(&mut terminal, question);
+    thread::sleep(Duration::from_millis(200));
+    press(&mut terminal, &["y"]);
+    expect(
+        &mut terminal,
+        "✔ branch `release` is not on the remote\r\n  \
+         of `frontend`. Use it as base\r\n  \
+         anyway? · Yes\r\n",
+    );
+    finish(terminal);
+}
+
+#[test]
+fn a_long_spinner_line_question_and_answer_wrap_between_words_in_a_narrow_terminal() {
+    let env = Env::with_repos(&["shop-frontend"]);
+    env.octok(&["repo", "set", "shop-frontend", "--alias", "frontend"])
+        .assert()
+        .success();
+
+    let mut terminal = env.terminal_sized(40, &["pr", "review"]);
+    expect(
+        &mut terminal,
+        "✔ No open pull requests of shop-frontend\r\n  (frontend)\r\n",
+    );
+    expect(
+        &mut terminal,
+        "? Pull request of shop-frontend\r\n  (frontend) ▏\r\n",
+    );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[ENTER]);
+    expect(
+        &mut terminal,
+        "✔ Pull request of shop-frontend\r\n  (frontend) · None, stay on base `main`\r\n",
+    );
+    expect(&mut terminal, "error: nothing to review");
     terminal.exp_eof().unwrap();
 }
 
@@ -4927,32 +5660,102 @@ fn pr_review_still_asks_for_a_repo_whose_pull_requests_cannot_be_listed() {
     env.gh_file("frontend", "error", "error connecting to api.github.com\n");
 
     let mut terminal = env.terminal(&["pr", "review"]);
-    terminal
-        .exp_string("cannot list the pull requests of frontend:")
-        .unwrap();
-    terminal
-        .exp_string("error connecting to api.github.com")
-        .unwrap();
-    let asked = terminal
-        .exp_string("Pull request or branch of frontend [none, base `main`]: ")
-        .unwrap();
-    assert!(!asked.contains("No open pull requests"), "{asked}");
-    terminal.send_line("").unwrap();
-    answer(
+    expect(
         &mut terminal,
-        "Pull request or branch of backend [none, base `main`]: ",
-        "12",
+        "✖ Cannot list the pull requests of frontend\r\n",
     );
-    answer(
+    expect(&mut terminal, "error connecting to api.github.com");
+    expect(&mut terminal, "? Pull request of frontend");
+    expect(
         &mut terminal,
-        "Pull request or branch of agent [none, base `main`]: ",
-        "",
+        "  Another branch…\r\n❯ None, stay on base `main`\r\n",
     );
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "✔ 1 open pull request of backend\r\n");
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[UP, UP, ENTER]);
+    expect(
+        &mut terminal,
+        "✔ Pull request of backend · #12 Change 12\r\n",
+    );
+    wait_for_the_whole_question(&mut terminal, "? Pull request of agent");
+    press(&mut terminal, &[ENTER]);
     let printed = finish(terminal);
 
     assert!(
         printed.contains("created workspace `pr-backend-12` in deeptree"),
         "{printed}"
+    );
+}
+
+#[test]
+fn ctrl_c_at_the_pull_request_list_creates_nothing() {
+    let env = Env::with_a_pull_request();
+
+    let mut terminal = env.terminal_in_color(&["pr", "review"]);
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[ENTER]);
+    expect(&mut terminal, "Pull request of backend");
+    wait_for_the_whole_question(&mut terminal, "enter select");
+    press(&mut terminal, &[CTRL_C]);
+    expect(
+        &mut terminal,
+        "\x1b[31m✖ Pull request of backend · cancelled\x1b[0m",
+    );
+    let (code, rest) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{rest:?}");
+    assert!(rest.ends_with("\x1b[?25h"), "{rest:?}");
+    assert!(!rest.contains("error:"), "{rest:?}");
+    assert!(!env.dir.path().join("workspaces").exists());
+}
+
+#[test]
+fn ctrl_c_while_reading_the_pull_requests_leaves_the_cursor_visible_and_creates_nothing() {
+    let env = Env::with_a_pull_request();
+
+    let mut terminal = env.terminal_with_slow("gh", "list", &["pr", "review"]);
+    expect(&mut terminal, "Reading the pull requests of frontend…");
+    press(&mut terminal, &[CTRL_C]);
+    let (code, rest) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{rest:?}");
+    assert!(
+        rest.ends_with(
+            "\r\x1b[2K\x1b[31m✖ Reading the pull requests of frontend… · cancelled\x1b[0m\r\n\x1b[?25h"
+        ),
+        "{rest:?}"
+    );
+    assert!(!rest.contains("^C"), "{rest:?}");
+    assert!(!rest.contains("error:"), "{rest:?}");
+    assert!(!env.dir.path().join("workspaces").exists());
+}
+
+#[test]
+fn ctrl_c_while_a_spinner_line_wraps_replaces_each_of_its_rows() {
+    let env = Env::with_a_pull_request();
+    env.octok(&["repo", "set", "frontend", "--alias", "web"])
+        .assert()
+        .success();
+    let mut slow = sized(40, env.slow_command("gh", "list", &["pr", "review"]));
+    slow.env("NO_COLOR", "1");
+
+    let mut terminal = spawn_command(slow, Some(TERMINAL_TIMEOUT_MS)).unwrap();
+    expect(
+        &mut terminal,
+        "Reading the pull requests of frontend (web)…",
+    );
+    press(&mut terminal, &[CTRL_C]);
+    let (code, rest) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{rest:?}");
+    assert!(
+        rest.ends_with(
+            "\r\x1b[2K\x1b[1A\x1b[2K✖ Reading the pull requests of frontend\r\n  \
+             (web)… · cancelled\r\n\x1b[?25h"
+        ),
+        "{rest:?}"
     );
 }
 
@@ -4972,7 +5775,7 @@ fn pr_review_stops_before_any_question_when_it_cannot_succeed() {
         .unwrap();
     let rest = terminal.exp_eof().unwrap();
 
-    assert!(!rest.contains("Pull request or branch"), "{rest}");
+    assert!(!rest.contains("Pull request of"), "{rest}");
 }
 
 #[test]

@@ -201,6 +201,8 @@ pub enum Error {
     NeedsTerminal(&'static str),
     #[error("topic `{0}` not found: list the topics with `octok docs`")]
     TopicNotFound(String),
+    #[error("cancelled")]
+    Cancelled,
 }
 
 /// What went wrong, in the few classes a caller may act on without reading the message.
@@ -215,6 +217,8 @@ pub enum ErrorKind {
     Conflict,
     /// Another machine or a program octok needs cannot be reached.
     Unreachable,
+    /// The user cancelled a question at the terminal.
+    Interrupted,
     Other,
 }
 
@@ -267,6 +271,7 @@ impl Error {
             | Self::WorkspaceExists { .. }
             | Self::StaleDevChanges { .. } => ErrorKind::Conflict,
             Self::ToolNotFound(_) | Self::Spawn { .. } | Self::Ssh { .. } => ErrorKind::Unreachable,
+            Self::Cancelled => ErrorKind::Interrupted,
             Self::UnsupportedVersion { .. }
             | Self::NameMismatch { .. }
             | Self::Parse { .. }
@@ -437,6 +442,7 @@ impl Error {
             ),
             Self::NeedsTerminal(command) => ("needs_terminal", json!({"command": command})),
             Self::TopicNotFound(topic) => ("topic_not_found", json!({"topic": topic})),
+            Self::Cancelled => ("cancelled", json!({})),
         }
     }
 }

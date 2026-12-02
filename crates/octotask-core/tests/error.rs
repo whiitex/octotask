@@ -188,3 +188,9 @@ fn every_class_of_failure_has_its_errors() {
         assert_eq!(error.kind(), kind, "{error}");
     }
 }
+
+#[test]
+fn cancelled_is_an_interrupted_error() {
+    assert_eq!(Error::Cancelled.code(), "cancelled");
+    assert_eq!(Error::Cancelled.kind(), ErrorKind::Interrupted);
+}

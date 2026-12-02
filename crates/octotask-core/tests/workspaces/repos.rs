@@ -79,6 +79,51 @@ fn register_repo_rejects_a_duplicate_key_and_keeps_the_first_cache() {
 }
 
 #[test]
+fn a_cancelled_base_question_registers_nothing_and_deletes_the_clone() {
+    let fx = Fixture::new();
+    let url = fx.remote("frontend");
+
+    let err = register_repo(
+        &fx.registry(),
+        PROJECT,
+        &NewRepo {
+            url: &url,
+            ..Default::default()
+        },
+        refuse_missing_base,
+        |_, _| Err(Error::Cancelled),
+    )
+    .unwrap_err();
+
+    assert!(matches!(err, Error::Cancelled), "{err:?}");
+    assert!(fx.project().repos.is_empty());
+    assert!(!fx.cache_dir("frontend").exists());
+}
+
+#[test]
+fn a_cancelled_confirmation_registers_nothing() {
+    let fx = Fixture::new();
+    let url = fx.remote("frontend");
+
+    let err = register_repo(
+        &fx.registry(),
+        PROJECT,
+        &NewRepo {
+            url: &url,
+            base: Some("missing"),
+            ..Default::default()
+        },
+        |_, _| Err(Error::Cancelled),
+        keep_project_base,
+    )
+    .unwrap_err();
+
+    assert!(matches!(err, Error::Cancelled), "{err:?}");
+    assert!(fx.project().repos.is_empty());
+    assert!(!fx.cache_dir("frontend").exists());
+}
+
+#[test]
 fn fetch_repos_brings_new_commits_into_every_cache() {
     let fx = Fixture::new();
     for name in ["frontend", "backend"] {
@@ -317,7 +362,7 @@ fn register_repo_asks_before_using_a_base_missing_on_the_remote() {
         &repo,
         |key, base| {
             asked.push((key.to_string(), base.to_string()));
-            false
+            Ok(false)
         },
         keep_project_base,
     )
@@ -336,7 +381,7 @@ fn register_repo_asks_before_using_a_base_missing_on_the_remote() {
         &fx.registry(),
         PROJECT,
         &repo,
-        |_, _| true,
+        |_, _| Ok(true),
         keep_project_base,
     )
     .unwrap();
@@ -442,7 +487,7 @@ fn update_repo_asks_before_using_a_base_missing_on_the_remote() {
         &to(Some("nope")),
         |key, base| {
             asked.push((key.to_string(), base.to_string()));
-            false
+            Ok(false)
         },
     )
     .unwrap_err();
@@ -458,7 +503,7 @@ fn update_repo_asks_before_using_a_base_missing_on_the_remote() {
         PROJECT,
         "frontend",
         &to(Some("nope")),
-        |_, _| true,
+        |_, _| Ok(true),
     )
     .unwrap();
     assert_eq!(fx.project().repos["frontend"].base.as_deref(), Some("nope"));
@@ -548,7 +593,7 @@ fn register_repo_lets_the_caller_choose_the_base_among_the_branches_of_the_remot
             assert_eq!(key, "frontend");
             assert_eq!(branches.default.as_deref(), Some("main"));
             offered = branches.newest_first.clone();
-            Some("staging".to_string())
+            Ok(Some("staging".to_string()))
         },
     )
     .unwrap();
@@ -595,7 +640,7 @@ fn register_repo_with_a_chosen_base_that_is_not_a_branch_name_registers_nothing(
         PROJECT,
         &repo,
         refuse_missing_base,
-        |_, _| Some("not a branch".to_string()),
+        |_, _| Ok(Some("not a branch".to_string())),
     )
     .unwrap_err();
 
@@ -660,7 +705,9 @@ fn update_repo_sets_and_removes_env() {
             env,
             ..Default::default()
         };
-        update_repo(&fx.registry(), PROJECT, "frontend", &changes, |_, _| false)
+        update_repo(&fx.registry(), PROJECT, "frontend", &changes, |_, _| {
+            Ok(false)
+        })
     };
 
     update(&[("PORT", Some("3000")), ("URL", Some("http://x/?a=b"))]).unwrap();
@@ -723,7 +770,7 @@ fn a_name_both_set_and_removed_is_refused() {
                 env,
                 ..Default::default()
             },
-            |_, _| false,
+            |_, _| Ok(false),
         )
         .unwrap_err(),
         update_workspace_repo(
@@ -754,7 +801,9 @@ fn update_logs(fx: &Fixture, logs: &[(&str, bool)]) -> octotask_core::Result<Str
         logs,
         ..Default::default()
     };
-    update_repo(&fx.registry(), PROJECT, "frontend", &changes, |_, _| false)
+    update_repo(&fx.registry(), PROJECT, "frontend", &changes, |_, _| {
+        Ok(false)
+    })
 }
 
 #[test]

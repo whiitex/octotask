@@ -14,7 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use octotask_core::{Home, NewRepo, OriginBranches, Project, Registry, register_repo};
+use octotask_core::{Home, NewRepo, OriginBranches, Project, Registry, Result, register_repo};
 use tempfile::TempDir;
 
 const PROJECT: &str = "deeptree";
@@ -150,13 +150,13 @@ fn head(dir: &Path, rev: &str) -> String {
 }
 
 /// Answer to "use a base branch that is not on the remote?" for tests that never expect the question.
-fn refuse_missing_base(_repo: &str, _base: &str) -> bool {
-    false
+fn refuse_missing_base(_repo: &str, _base: &str) -> Result<bool> {
+    Ok(false)
 }
 
 /// Answer to "which base branch?" for tests that leave the choice to the project.
-fn keep_project_base(_repo: &str, _branches: &OriginBranches) -> Option<String> {
-    None
+fn keep_project_base(_repo: &str, _branches: &OriginBranches) -> Result<Option<String>> {
+    Ok(None)
 }
 
 /// Whether this user is stopped by permissions at all: root is not.

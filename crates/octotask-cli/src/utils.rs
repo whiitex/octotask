@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::fs::File;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,6 +23,8 @@ const SCHEMA: u32 = 1;
 const USAGE: u8 = 2;
 /// Exit code of a command that failed for some repos and went well for the others.
 const SOME_REPOS_FAILED: u8 = 6;
+/// The exit code of a command stopped by Ctrl-C, as a shell reports a SIGINT.
+const INTERRUPTED: u8 = 130;
 
 /// How a command says what it did: text for people, or JSON documents on stdout.
 #[derive(Debug, Clone, Copy)]
@@ -35,10 +37,10 @@ impl Output {
         Self { json }
     }
 
-    /// Whether octok may ask a question: only a person at a terminal answers one, and
-    /// who asks for JSON is not one.
+    /// Whether octok may ask a question: only a person at a terminal answers one, and sees
+    /// it on stderr, and who asks for JSON is not one.
     pub(crate) fn may_ask(self) -> bool {
-        !self.json && io::stdin().is_terminal()
+        !self.json && io::stdin().is_terminal() && io::stderr().is_terminal()
     }
 
     /// Whether octok prints text to a person at a terminal, who can watch panes.
@@ -76,7 +78,7 @@ impl Output {
     pub(crate) fn failure(self, error: &Error) -> ExitCode {
         if self.json {
             print_document(&json!({"error": error}));
-        } else {
+        } else if error.kind() != ErrorKind::Interrupted {
             eprintln!("error: {error}");
         }
         ExitCode::from(match error.kind() {
@@ -86,6 +88,7 @@ impl Output {
             ErrorKind::WorkAtRisk => 4,
             ErrorKind::Conflict => 5,
             ErrorKind::Unreachable => 7,
+            ErrorKind::Interrupted => INTERRUPTED,
         })
     }
 }
@@ -289,37 +292,6 @@ fn print_report<T>(project: &Project, report: &[RepoResult<T>], describe: impl F
                 eprintln!("error: {label}: {error}");
             }
         }
-    }
-}
-
-/// Asks a yes/no question and reads one line. Anything but `y` or `yes` means no.
-pub(crate) fn confirm(question: &str, mut input: impl BufRead, mut output: impl Write) -> bool {
-    let mut answer = String::new();
-    let asked = write!(output, "{question} [y/N] ").and_then(|()| output.flush());
-    if asked.is_err() || input.read_line(&mut answer).is_err() {
-        return false;
-    }
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
-}
-
-/// Asks for a value, showing its default, and reads one line.
-/// `None` when the input has ended, an empty text when the answer is just Enter.
-pub(crate) fn ask(
-    question: &str,
-    default: &str,
-    mut input: impl BufRead,
-    mut output: impl Write,
-) -> Option<String> {
-    let asked = if default.is_empty() {
-        write!(output, "{question}: ")
-    } else {
-        write!(output, "{question} [{default}]: ")
-    };
-    asked.and_then(|()| output.flush()).ok()?;
-    let mut answer = String::new();
-    match input.read_line(&mut answer) {
-        Ok(read) if read > 0 => Some(answer.trim().to_string()),
-        _ => None,
     }
 }
 

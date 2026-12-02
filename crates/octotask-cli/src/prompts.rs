@@ -1,31 +1,25 @@
 //! The questions `octok` asks at a terminal for what the flags leave out.
-//! An empty answer keeps the default shown between brackets.
-
-use std::io;
+//! An empty answer keeps the default.
 
 use octotask_core::{
     Error, Location, OriginBranches, Placement, Project, PullRequest, Result, Ssh,
-    resolve_location, ssh_config_hosts,
+    resolve_location, ssh_config_hosts, validate_branch,
 };
 
-use crate::utils::{ask, max_width, placement_from, repo_label};
+use crate::theme;
+use crate::utils::{LOCAL, repo_label};
+use crate::widgets::{Item, choose, choose_many, forget_answer, info, refused, text};
 
 /// Base branch of a new project when nothing else is chosen.
 pub(crate) const DEFAULT_BASE: &str = "staging";
 
-/// How many machines are listed before the location is asked.
-const LISTED_MACHINES: usize = 15;
-
-/// How many open pull requests of a repo are listed before the choice is asked.
-const LISTED_PULL_REQUESTS: usize = 15;
-
-/// How much of the title of a pull request is listed.
+/// How much of the title of a pull request is listed, at most.
 const LISTED_TITLE_LENGTH: usize = 72;
 
-const ELLIPSIS: &str = "...";
+/// How much of the title of a pull request is listed, at least, even if its row then wraps.
+const MIN_TITLE_LENGTH: usize = 20;
 
-/// How many branches are listed after the default one and the staging ones.
-const LISTED_OTHER_BRANCHES: usize = 5;
+const ELLIPSIS: &str = "...";
 
 /// Names teams give to the branch that collects the work before a release, the most common first.
 const STAGING_NAMES: [&str; 10] = [
@@ -49,153 +43,174 @@ pub(crate) struct RepoSettings {
     pub(crate) location: Option<Location>,
 }
 
-/// Asks for the alias and the location of a new repo when the flags left them out.
-/// The name is never asked: it is the one the url gives, or `--name`, and a name that cannot
-/// be used fails before any question. The base branch is asked later, by [`ask_repo_base`].
+/// Asks for the alias and the location of a new repo when the flags left them out, and
+/// returns its key. The name is never asked: it is the one the url gives, or `--name`. Flags
+/// that cannot be used fail before any question. The base branch is asked later, by
+/// [`ask_repo_base`].
 pub(crate) fn ask_repo_settings(
     project: &Project,
     url: &str,
     settings: &mut RepoSettings,
-) -> Result<()> {
+) -> Result<String> {
     let mut draft = project.clone();
-    let key = draft.add_repo(url, settings.key.as_deref(), None)?;
-    if settings.alias.is_none() {
-        settings.alias = ask_alias(&draft, &key)?;
+    let key = draft.add_repo(url, settings.key.as_deref(), settings.base.as_deref())?;
+    match &settings.alias {
+        Some(alias) => draft.set_alias(&key, alias)?,
+        None => settings.alias = ask_alias(draft, &key)?,
     }
     if settings.location.is_none() {
-        let default = format!("{}, project default", project_location(project));
-        settings.location = ask_location(&default)?;
+        let default = project_location(project);
+        settings.location = ask_location("Location", default, "project default")?;
     }
-    Ok(())
+    Ok(key)
 }
 
-/// Asks for the base branch of a new repo once it is cloned, after listing the branches
-/// of its remote. `None` keeps the base of the project.
-pub(crate) fn ask_repo_base(project: &Project, branches: &OriginBranches) -> Option<String> {
-    print_branches(branches);
-    let default = format!("{}, project default", project.base);
-    let base = ask_until("Base branch", &default, |answer| {
-        Project::new(&project.name, answer).map(|_| answer.to_string())
-    });
-    base.ok().flatten()
+/// Asks for the base branch of a new repo once it is cloned, among the branches of its
+/// remote. `None` keeps the base of the project.
+pub(crate) fn ask_repo_base(
+    project: &Project,
+    branches: &OriginBranches,
+) -> Result<Option<String>> {
+    match choose(
+        "Base branch",
+        &branch_items(project, branches),
+        &Base::Project,
+    )? {
+        Base::Project => Ok(None),
+        Base::Branch(branch) => Ok(Some(branch)),
+        Base::Another => {
+            forget_answer("Base branch", &another("branch"))?;
+            text("Branch", "", refuse_invalid_branch(&project.name)).map(Some)
+        }
+    }
 }
 
 /// Asks for the base branch of a new project.
-pub(crate) fn ask_project_base(name: &str) -> Result<Option<String>> {
-    ask_until("Base branch", DEFAULT_BASE, |answer| {
-        Project::new(name, answer).map(|_| answer.to_string())
-    })
+pub(crate) fn ask_project_base(name: &str) -> Result<String> {
+    text("Base branch", DEFAULT_BASE, refuse_invalid_branch(name))
 }
 
-/// Asks where repos live. An answer that names another machine is tried at once,
-/// and what ssh uses to reach it is shown.
-pub(crate) fn ask_location(default: &str) -> Result<Option<Location>> {
-    let machines = ssh_config_hosts();
-    let listed = &machines[..machines.len().min(LISTED_MACHINES)];
-    print_list(
-        "Machines in ~/.ssh/config:",
-        listed,
-        machines.len() - listed.len(),
-    );
-    ask_until("Location", default, |answer| {
-        let location = resolve_location(answer)?;
-        if let Some(host) = location.host() {
-            eprintln!("{}", ssh_summary(host)?);
+/// Asks where repos live, among this machine and the ones of `~/.ssh/config`: `None` keeps
+/// `default`. A machine is tried at once, and asked again when it cannot be reached.
+pub(crate) fn ask_location(
+    question: &str,
+    default: &Location,
+    hint: &str,
+) -> Result<Option<Location>> {
+    let items = location_items(default, hint);
+    loop {
+        let (machine, asked) = match choose(question, &items, &Place::Default)? {
+            Place::Default => return Ok(None),
+            Place::Machine(machine) => (machine, question),
+            Place::Another => {
+                forget_answer(question, &another("machine"))?;
+                (text("Machine", "", refuse_no_host)?, "Machine")
+            }
+        };
+        match reach(&machine) {
+            Ok(location) => return Ok(Some(location)),
+            Err(error) => {
+                forget_answer(asked, &machine)?;
+                refused(&error);
+            }
         }
-        Ok(location)
-    })
+    }
 }
 
-/// Lists where each repo of the new `workspace` would live and asks which ones to move.
+/// Asks which repos of the new `workspace` to move, then where each one goes.
 pub(crate) fn ask_placement(project: &Project, workspace: &str) -> Result<Placement> {
-    let labels: Vec<String> = project
+    let items: Vec<Item<String>> = project
         .repos
         .iter()
-        .map(|(key, repo)| repo_label(key, repo.alias.as_deref()))
-        .collect();
-    let width = max_width(labels.iter().map(String::as_str));
-    let lines: Vec<String> = project
-        .repos
-        .keys()
-        .zip(&labels)
-        .map(|(key, label)| {
+        .map(|(key, repo)| {
             let location = project.effective_location(key, Some(workspace));
-            format!("{label:width$}  {location}")
+            Item::new(
+                key.clone(),
+                repo_label(key, repo.alias.as_deref()),
+                location.to_string(),
+            )
         })
         .collect();
-    print_list(&format!("Repos of `{workspace}`:"), &lines, 0);
-    let question = format!(
-        "Move repos (e.g. {}=local)",
-        example_repo(project, workspace)
-    );
-    let placement = ask_until(&question, "none", |answer| {
-        placement_answer(project, answer)
-    })?;
-    Ok(placement.unwrap_or_default())
+    let moved = choose_many("Repos to move", &items)?;
+    let mut placement = Placement::default();
+    for item in items.iter().filter(|item| moved.contains(&item.value)) {
+        let current = project.effective_location(&item.value, Some(workspace));
+        let question = format!("Location of {}", item.label);
+        if let Some(location) = ask_location(&question, current, "current")? {
+            placement.repos.insert(item.value.clone(), location);
+        }
+    }
+    Ok(placement)
 }
 
-/// `none` moves nothing, spaces around `=` are dropped, and a bare repo name is refused.
-fn placement_answer(project: &Project, answer: &str) -> Result<Placement> {
-    if answer == "none" {
-        return Ok(Placement::default());
-    }
-    let joined: Vec<&str> = answer.split('=').map(str::trim).collect();
-    let joined = joined.join("=");
-    let values: Vec<&str> = joined.split_whitespace().collect();
-    if let Some(repo) = values
-        .iter()
-        .find(|value| project.resolve_repo(value).is_ok())
-    {
-        return Err(Error::InvalidLocation {
-            value: repo.to_string(),
-            reason: "it names a repo: write `<repo>=<location>`",
-        });
-    }
-    placement_from(project, &values)
-}
-
-/// Asks which pull request or branch of the repo shown as `repo` to review, after listing
-/// its `open` pull requests: `None` when they could not be read. An empty answer reviews
-/// nothing there, and the repo stays on its `base`.
+/// Asks for a pull request (`#<n>`) or branch of `repo` that `accept` takes; `None` keeps `base`.
 pub(crate) fn ask_what_to_review<T>(
     repo: &str,
     base: &str,
     open: Option<&[PullRequest]>,
-    accept: impl FnMut(&str) -> Result<T>,
+    mut accept: impl FnMut(&str) -> Result<T>,
 ) -> Result<Option<T>> {
-    match open {
-        Some([]) => eprintln!("No open pull requests of {repo}."),
-        Some(open) => print_pull_requests(repo, open),
-        None => {}
+    let question = format!("Pull request of {repo}");
+    let items = pull_request_items(base, open.unwrap_or_default());
+    loop {
+        let chosen = choose(&question, &items, &Review::Base)?;
+        let (pick, answered, answer) = match chosen {
+            Review::Base => return Ok(None),
+            Review::PullRequest(number) => {
+                let item = items.iter().find(|item| item.value == chosen);
+                let label = item.map_or_else(String::new, |item| item.label.clone());
+                (format!("#{number}"), question.clone(), label)
+            }
+            Review::Another => {
+                forget_answer(&question, &another("branch"))?;
+                let field = format!("Branch of {repo}");
+                let branch = text(&field, "", validate_branch)?;
+                (branch.clone(), field, branch)
+            }
+        };
+        match accept(&pick) {
+            Ok(value) => return Ok(Some(value)),
+            Err(error) => {
+                forget_answer(&answered, &answer)?;
+                refused(&error);
+            }
+        }
     }
-    ask_until(
-        &format!("Pull request or branch of {repo}"),
-        &format!("none, base `{base}`"),
-        accept,
-    )
 }
 
-fn print_pull_requests(repo: &str, open: &[PullRequest]) {
-    let listed = &open[..open.len().min(LISTED_PULL_REQUESTS)];
-    let number_width = listed
+/// An entry of the list of what to review.
+#[derive(Clone, PartialEq, Eq)]
+enum Review {
+    PullRequest(u64),
+    Another,
+    Base,
+}
+
+/// The `open` pull requests, then a typed branch and the base, which reviews nothing.
+fn pull_request_items(base: &str, open: &[PullRequest]) -> Vec<Item<Review>> {
+    let number_width = open
         .iter()
         .map(|pull_request| pull_request.number.to_string().len())
         .max()
         .unwrap_or(0);
-    let lines: Vec<String> = listed
-        .iter()
-        .map(|pull_request| pull_request_line(pull_request, number_width))
-        .collect();
-    print_list(
-        &format!("Open pull requests of {repo}:"),
-        &lines,
-        open.len() - listed.len(),
-    );
+    let columns = theme::terminal_columns();
+    let pull_requests = open.iter().map(|pull_request| {
+        let (label, hint) = pull_request_line(pull_request, number_width, columns);
+        Item::new(Review::PullRequest(pull_request.number), label, hint)
+    });
+    let fixed = [
+        Item::new(Review::Another, another("branch"), ""),
+        Item::new(Review::Base, format!("None, stay on base `{base}`"), ""),
+    ];
+    pull_requests.chain(fixed).collect()
 }
 
-/// One line for a pull request. Its title comes from GitHub, so it is cut to a readable
-/// length and cannot move the cursor or colour the terminal.
-fn pull_request_line(pull_request: &PullRequest, number_width: usize) -> String {
+/// The label and hint of a pull request: GitHub texts made inert, title cut to fit `columns`.
+fn pull_request_line(
+    pull_request: &PullRequest,
+    number_width: usize,
+    columns: usize,
+) -> (String, String) {
     let PullRequest {
         number,
         title,
@@ -207,11 +222,6 @@ fn pull_request_line(pull_request: &PullRequest, number_width: usize) -> String 
         let visible = |c: char| if c.is_control() { ' ' } else { c };
         text.chars().map(visible).collect()
     };
-    let mut title = plain(title);
-    if title.chars().count() > LISTED_TITLE_LENGTH {
-        let kept = LISTED_TITLE_LENGTH - ELLIPSIS.len();
-        title = title.chars().take(kept).chain(ELLIPSIS.chars()).collect();
-    }
     let mut details = vec![plain(head_branch)];
     if !author.is_empty() {
         details.push(plain(author));
@@ -219,49 +229,55 @@ fn pull_request_line(pull_request: &PullRequest, number_width: usize) -> String 
     if *from_fork {
         details.push("from a fork".to_string());
     }
+    let hint = details.join(", ");
     let number = format!("#{number}");
     let width = number_width + 1;
-    format!("{number:width$}  {title}  ({})", details.join(", "))
+    let prefix = format!("{number:width$}  ");
+    // The row is `❯ <prefix><title> (<hint>)`, and its last column stays free.
+    let taken = 2 + prefix.len() + console::measure_text_width(&hint) + 3 + 1;
+    let room = columns.saturating_sub(taken);
+    let length = room.clamp(MIN_TITLE_LENGTH, LISTED_TITLE_LENGTH);
+    let title = console::truncate_str(&plain(title), length, ELLIPSIS).into_owned();
+    (format!("{prefix}{title}"), hint)
 }
 
 /// The key is shown as the default alias, and answering it saves no alias:
 /// the repo already answers to its key.
-fn ask_alias(draft: &Project, key: &str) -> Result<Option<String>> {
-    let alias = ask_until("Alias", key, |answer| {
-        if answer != key {
-            draft.clone().set_alias(key, answer)?;
+fn ask_alias(draft: Project, key: &str) -> Result<Option<String>> {
+    let owned_key = key.to_string();
+    let alias = text("Alias", key, move |answer| {
+        if answer != owned_key {
+            draft.clone().set_alias(&owned_key, answer)?;
         }
-        Ok(answer.to_string())
+        Ok(())
     })?;
-    Ok(alias.filter(|alias| alias != key))
+    Ok(Some(alias).filter(|alias| alias != key))
 }
 
-/// Asks until `accept` takes the answer, showing why it refused the others.
-/// `None` is an empty answer, or an input that ended: the default.
-fn ask_until<T>(
-    question: &str,
-    default: &str,
-    mut accept: impl FnMut(&str) -> Result<T>,
-) -> Result<Option<T>> {
-    loop {
-        let answer = ask(question, default, io::stdin().lock(), io::stderr());
-        let Some(answer) = answer.filter(|answer| !answer.is_empty()) else {
-            return Ok(None);
-        };
-        match accept(&answer) {
-            Ok(value) => return Ok(Some(value)),
-            Err(refused) => eprintln!("{refused}"),
-        }
-    }
+/// An entry of the list of base branches.
+#[derive(Clone, PartialEq, Eq)]
+enum Base {
+    Project,
+    Branch(String),
+    Another,
 }
 
-/// The default branch of the remote first, then the staging ones, then the few others
-/// with the most recent commits.
-fn print_branches(branches: &OriginBranches) {
-    let default = branches.default.as_deref();
+/// The base of the project first, then the default branch of the remote, the staging ones,
+/// every other branch with the most recent commits first, and a typed branch.
+fn branch_items(project: &Project, branches: &OriginBranches) -> Vec<Item<Base>> {
+    let on_remote = branches.newest_first.contains(&project.base);
+    let project_hint = if on_remote {
+        "project default"
+    } else {
+        "project default, not on the remote"
+    };
+    let default = branches
+        .default
+        .as_deref()
+        .filter(|branch| *branch != project.base);
     let rest = || {
         let all = branches.newest_first.iter().map(String::as_str);
-        all.filter(move |branch| Some(*branch) != default)
+        all.filter(move |branch| *branch != project.base && Some(*branch) != default)
     };
     let is_staging = |branch: &str| {
         STAGING_NAMES
@@ -271,30 +287,70 @@ fn print_branches(branches: &OriginBranches) {
     let staging = STAGING_NAMES
         .iter()
         .flat_map(|name| rest().filter(move |branch| branch.eq_ignore_ascii_case(name)));
-    let others = rest()
-        .filter(|branch| !is_staging(branch))
-        .take(LISTED_OTHER_BRANCHES);
-    let lines: Vec<String> = default
-        .map(|branch| format!("{branch} (default)"))
-        .into_iter()
-        .chain(staging.chain(others).map(str::to_string))
-        .collect();
-    let total = rest().count() + usize::from(default.is_some());
-    print_list("Branches on the remote:", &lines, total - lines.len());
+    let others = rest().filter(|branch| !is_staging(branch));
+    let listed = staging
+        .chain(others)
+        .map(|branch| Item::new(Base::Branch(branch.to_string()), branch, ""));
+    std::iter::once(Item::new(Base::Project, &project.base, project_hint))
+        .chain(default.map(|branch| Item::new(Base::Branch(branch.to_string()), branch, "default")))
+        .chain(listed)
+        .chain([Item::new(Base::Another, another("branch"), "")])
+        .collect()
 }
 
-/// Prints nothing for an empty list. `hidden` is how many more items there are.
-fn print_list(title: &str, items: &[String], hidden: usize) {
-    if items.is_empty() {
-        return;
+/// An entry of the list of locations.
+#[derive(Clone, PartialEq, Eq)]
+enum Place {
+    Default,
+    Machine(String),
+    Another,
+}
+
+/// The default first, then this machine, the hosts of `~/.ssh/config` and a typed machine.
+fn location_items(default: &Location, hint: &str) -> Vec<Item<Place>> {
+    let local = (*default != Location::Local).then(|| LOCAL.to_string());
+    let hosts = ssh_config_hosts()
+        .into_iter()
+        .filter(|host| Some(host.as_str()) != default.host());
+    let machines = local
+        .into_iter()
+        .chain(hosts)
+        .map(|machine| Item::new(Place::Machine(machine.clone()), machine, ""));
+    std::iter::once(Item::new(Place::Default, default.to_string(), hint))
+        .chain(machines)
+        .chain([Item::new(Place::Another, another("machine"), "")])
+        .collect()
+}
+
+/// The label of the entry that opens a text field for `what`, such as `Another branch…`.
+fn another(what: &str) -> String {
+    format!("Another {what}{}", theme::ELLIPSIS)
+}
+
+/// Refuses a branch that cannot be the base of the project `name`.
+fn refuse_invalid_branch(name: &str) -> impl Fn(&str) -> Result<()> + 'static {
+    let name = name.to_string();
+    move |branch| Project::new(&name, branch).map(drop)
+}
+
+/// The error `resolve_location` would give an empty machine, shown before leaving the field.
+fn refuse_no_host(machine: &str) -> Result<()> {
+    if machine.is_empty() {
+        return Err(Error::InvalidLocation {
+            value: String::new(),
+            reason: "the host is missing",
+        });
     }
-    eprintln!("{title}");
-    for item in items {
-        eprintln!("  {item}");
+    Ok(())
+}
+
+/// Resolves `machine` into a location, and shows what ssh uses to reach it.
+fn reach(machine: &str) -> Result<Location> {
+    let location = resolve_location(machine)?;
+    if let Some(host) = location.host() {
+        info(&ssh_summary(host)?);
     }
-    if hidden > 0 {
-        eprintln!("  ... and {hidden} more");
-    }
+    Ok(location)
 }
 
 fn ssh_summary(host: &str) -> Result<String> {
@@ -313,18 +369,6 @@ fn ssh_summary(host: &str) -> Result<String> {
         "ssh reaches `{host}` as {}@{}, port {}, {keys}",
         settings.user, settings.hostname, settings.port
     ))
-}
-
-/// The name of the first repo on another machine, else of the first repo.
-fn example_repo<'a>(project: &'a Project, workspace: &str) -> &'a str {
-    let elsewhere = project
-        .repos
-        .iter()
-        .find(|(key, _)| *project.effective_location(key, Some(workspace)) != Location::Local);
-    elsewhere
-        .or(project.repos.first())
-        .map(|(key, repo)| repo.alias.as_deref().unwrap_or(key))
-        .unwrap_or_default()
 }
 
 fn project_location(project: &Project) -> &Location {

@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 
@@ -7,6 +8,9 @@ use crate::{Error, Location, Result};
 
 const PROGRAM: &str = "git";
 const ORIGIN: &str = "origin";
+
+/// Whether git must stay quiet, because the terminal belongs to a prompt.
+static NEVER_SHOW_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 /// Runs `git` inside one directory, on this machine or on the one of a location.
 #[derive(Debug, Clone)]
@@ -86,6 +90,16 @@ impl Git {
     pub fn push_new_branches_to_origin(&self) -> Result<()> {
         self.run(&["config", "push.autoSetupRemote", "true"])
             .map(drop)
+    }
+
+    /// From now on the slow first fetch of a clone is quiet, even at a terminal.
+    pub fn never_show_progress() {
+        NEVER_SHOW_PROGRESS.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether `never_show_progress` was called.
+    pub fn progress_is_hidden() -> bool {
+        NEVER_SHOW_PROGRESS.load(Ordering::Relaxed)
     }
 
     /// Updates the remote-tracking refs of `origin`, dropping the ones deleted on the remote.

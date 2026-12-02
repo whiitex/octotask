@@ -19,7 +19,7 @@ Each error below gives its `code` and exit, so a script can decide on them and n
 | 5 | Refused, because it conflicts with what exists: already there, in use, or no longer applies. |
 | 6 | The command went through the repositories one by one, and at least one failed. |
 | 7 | Another machine or a program cannot be reached. |
-| 130 | `octok up` was stopped with `Ctrl-C` or a signal. |
+| 130 | `octok up` was stopped with `Ctrl-C` or a signal, or a question was left with `Ctrl-C` or `Esc`. |
 
 When `cd "$(octok branch feat/cart)"` fails, `cd` receives nothing and you stay where you were: read the message before you go on.
 

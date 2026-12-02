@@ -17,7 +17,7 @@ created project `shop` (base: staging) at /Users/you/.octotask/projects/shop.yam
 ```
 
 `shop` is now the default project, so the next commands need no `-p shop`.
-At a terminal, `octok project init` also asks for the base branch and the [location](../concepts.md#location), the machine where the repositories live: Enter keeps the default between brackets.
+At a terminal, `octok project init` also asks for the base branch and the [location](../concepts.md#location), the machine where the repositories live: Enter keeps the default.
 See [Projects](../commands/project.md).
 
 ## Add repositories

@@ -28,9 +28,9 @@ How to create, list, select, change and delete the projects of `octok`, the grou
   With `--location` it reaches the machine first, so an unreachable one leaves nothing behind.
 - **Names:** letters, digits, `.`, `_` and `-`, starting with a letter or a digit, at most 64 characters.
   The base must be a branch name git accepts.
-- **Questions:** at a terminal, `init` asks for each setting without an option, default in brackets, listing the `Host` names of `~/.ssh/config`.
+- **Questions:** at a terminal, `init` asks for each setting without an option: the base branch, its default between parentheses, then the location, from this machine, the `Host` names of `~/.ssh/config` and `Another machine…`.
   Enter keeps the default, and an unusable answer is asked again.
-  Nothing is asked without a terminal, with `--json`, or with both options.
+  Nothing is asked when stdin or stderr is not a terminal, with `--json`, or with both options.
 - **Default project:** the one made default last.
   Every command acts on it or on `-p`, except `octok project init`, `ls`, `use`, `rm` and `octok docs`, which ignore `-p`.
   [`octok pull`](sync.md), [`octok up`](up.md) and [`octok dev save`](dev.md) without a branch act on the workspace of the current folder, whatever `-p` says.
@@ -127,11 +127,8 @@ default project: shop
 
 ```text
 $ octok project init shop
-Base branch [staging]:
-Machines in ~/.ssh/config:
-  api-dev-1
-  bastion
-Location [local]:
+✔ Base branch · staging
+✔ Location · local
 created project `shop` (base: staging) at /Users/you/.octotask/projects/shop.yaml
 `shop` is now the default project
 ```

@@ -1,7 +1,10 @@
 mod docs;
 mod prompts;
+mod theme;
 mod utils;
+mod widgets;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -12,14 +15,14 @@ use std::thread;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
-    Editor, Error, Gh, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
-    Placement, Project, Registry, RepoChanges, Result, Running, Ssh, Stopper, Terminal, UpEvent,
-    WorkspaceRepoChanges, check_remote_branch, checkout_workspace, create_workspace, dev_changes,
-    fetch_repos, find_run, locate_workspace, open_panes, open_workspace, pull_workspace,
-    register_repo, remove_project, remove_workspace, remove_workspace_and_logs, resolve_location,
-    review_workspace, save_dev_changes, set_project_location, start_workspace, status,
-    unregister_repo, update_repo, update_workspace_repo, validate_branch, workspace_name,
-    workspace_path,
+    Editor, Error, Gh, Git, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
+    Placement, Project, PullRequest, Registry, RepoChanges, Result, Running, Ssh, Stopper,
+    Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch, checkout_workspace,
+    create_workspace, dev_changes, fetch_repos, find_run, locate_workspace, open_panes,
+    open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
+    remove_workspace_and_logs, resolve_location, review_workspace, save_dev_changes,
+    set_project_location, start_workspace, status, unregister_repo, update_repo,
+    update_workspace_repo, validate_branch, workspace_name, workspace_path,
 };
 use serde_json::json;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -30,11 +33,12 @@ use prompts::{
     ask_repo_settings, ask_what_to_review,
 };
 use utils::{
-    LOCAL, Output, ProjectDocument, RepoDocument, Report, confirm, parse_placement, placement_from,
+    Output, ProjectDocument, RepoDocument, Report, parse_placement, placement_from,
     print_dev_changes, print_fetch_report, print_open_report, print_projects, print_pull_report,
     print_repos, print_run, print_status, print_up_event, print_usage_failure, print_workspace,
     repo_label, report_exit_code,
 };
+use widgets::Spinner;
 
 /// Exit code of a command ended by Ctrl-C, as shells report it.
 const INTERRUPTED: u8 = 130;
@@ -669,10 +673,10 @@ fn project(registry: &Registry, cmd: ProjectCommand, out: Output) -> Result<()> 
             let mut base = base;
             if out.may_ask() {
                 if base.is_none() {
-                    base = ask_project_base(&name)?;
+                    base = Some(ask_project_base(&name)?);
                 }
                 if location.is_none() {
-                    location = ask_location(LOCAL)?;
+                    location = ask_location("Location", &Location::Local, "default")?;
                 }
             }
             let base = base.unwrap_or_else(|| DEFAULT_BASE.to_string());
@@ -733,29 +737,7 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
                 base,
                 location: resolve_optional_location(location.as_deref())?,
             };
-            let may_ask = out.may_ask();
-            let project = registry.load_project(project_name)?;
-            if may_ask {
-                ask_repo_settings(&project, &url, &mut settings)?;
-            }
-            // Asked once the repo is cloned, when its branches and their dates are known.
-            let choose_base = |_key: &str, branches: &OriginBranches| {
-                may_ask.then(|| ask_repo_base(&project, branches)).flatten()
-            };
-            let repo = NewRepo {
-                url: &url,
-                key: settings.key.as_deref(),
-                base: settings.base.as_deref(),
-                alias: settings.alias.as_deref(),
-                location: settings.location.as_ref(),
-            };
-            let key = register_repo(
-                registry,
-                project_name,
-                &repo,
-                confirm_missing_base(out),
-                choose_base,
-            )?;
+            let key = add_repo(registry, project_name, &url, &mut settings, out)?;
             let project = registry.load_project(project_name)?;
             out.result(&RepoDocument::new(&project, None, &key), |_| {
                 let label = repo_label(&key, settings.alias.as_deref());
@@ -815,6 +797,57 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
         }
     }
     Ok(())
+}
+
+/// Registers the repo of `url`. At a terminal it asks for what `settings` leave out, and
+/// shows a spinner instead of git's progress while it clones.
+fn add_repo(
+    registry: &Registry,
+    project_name: &str,
+    url: &str,
+    settings: &mut RepoSettings,
+    out: Output,
+) -> Result<String> {
+    let project = registry.load_project(project_name)?;
+    let may_ask = out.may_ask();
+    let cloning = if may_ask {
+        let key = ask_repo_settings(&project, url, settings)?;
+        Some(Cloning::start(&key))
+    } else {
+        None
+    };
+    // A question ends the spinner first: it would redraw over the question.
+    let cloned = || cloning.iter().for_each(Cloning::done);
+    let allow_missing_base = |repo: &str, base: &str| {
+        cloned();
+        confirm_missing_base(out)(repo, base)
+    };
+    // Asked once the repo is cloned, when its branches and their dates are known.
+    let choose_base = |_key: &str, branches: &OriginBranches| {
+        if !may_ask {
+            return Ok(None);
+        }
+        cloned();
+        ask_repo_base(&project, branches)
+    };
+    let repo = NewRepo {
+        url,
+        key: settings.key.as_deref(),
+        base: settings.base.as_deref(),
+        alias: settings.alias.as_deref(),
+        location: settings.location.as_ref(),
+    };
+    let registered = register_repo(
+        registry,
+        project_name,
+        &repo,
+        allow_missing_base,
+        choose_base,
+    );
+    if let Some(cloning) = &cloning {
+        cloning.end(registered.as_ref().err());
+    }
+    registered
 }
 
 fn set_project(
@@ -974,7 +1007,13 @@ fn review(registry: &Registry, project_name: &str, args: &ReviewArgs, out: Outpu
     let reviewed = if !picks.is_empty() {
         picks
             .into_iter()
-            .map(|(key, pick)| reviewed_pick(&gh, &project, key, &pick))
+            .map(|(key, pick)| {
+                let reviewed = reviewed_pick(&gh, &project, key, &pick)?;
+                if let Some(line) = pull_request_branch(&project, &reviewed) {
+                    eprintln!("{line}");
+                }
+                Ok(reviewed)
+            })
             .collect::<Result<_>>()?
     } else if out.may_ask() {
         reviewed_from_terminal(registry.home(), &project, &gh)?
@@ -1034,16 +1073,12 @@ fn picks_from_flags<'a>(
     Ok(in_project_order)
 }
 
-/// Asks, for each repo, which pull request or branch to review. A repo with an empty
-/// answer stays on its base. An answer that cannot be reviewed is asked again.
+/// Asks, for each repo, which pull request or branch to review, again after a refused answer.
 fn reviewed_from_terminal(home: &Home, project: &Project, gh: &Gh) -> Result<Vec<Reviewed>> {
     let mut reviewed = Vec::new();
     for (key, repo) in &project.repos {
         let label = repo_label(key, repo.alias.as_deref());
-        let open = gh
-            .open_pull_requests(&repo.url)
-            .inspect_err(|error| eprintln!("cannot list the pull requests of {label}:\n{error}"))
-            .ok();
+        let open = read_pull_requests(gh, &repo.url, &label);
         let base = project.effective_base(repo);
         let answer = ask_what_to_review(&label, base, open.as_deref(), |answer| {
             let pick = match pull_request_number(answer) {
@@ -1054,9 +1089,50 @@ fn reviewed_from_terminal(home: &Home, project: &Project, gh: &Gh) -> Result<Vec
             check_remote_branch(home, project, key, &reviewed.branch)?;
             Ok(reviewed)
         })?;
+        if let Some(line) = answer
+            .as_ref()
+            .and_then(|picked| pull_request_branch(project, picked))
+        {
+            widgets::info(&line);
+        }
         reviewed.extend(answer);
     }
     Ok(reviewed)
+}
+
+/// The open pull requests of the repo at `url`, read under a spinner: `None` when `gh` fails.
+fn read_pull_requests(gh: &Gh, url: &str, label: &str) -> Option<Vec<PullRequest>> {
+    let spinner = Spinner::start(&format!(
+        "Reading the pull requests of {label}{}",
+        theme::ELLIPSIS
+    ));
+    match gh.open_pull_requests(url) {
+        Ok(open) => {
+            let counted = match open.len() {
+                0 => "No open pull requests".to_string(),
+                1 => "1 open pull request".to_string(),
+                count => format!("{count} open pull requests"),
+            };
+            spinner.done(&format!("{counted} of {label}"));
+            Some(open)
+        }
+        Err(error) => {
+            spinner.failed(&format!("Cannot list the pull requests of {label}"));
+            eprintln!("{error}");
+            None
+        }
+    }
+}
+
+/// The line that says which branch the pull request of `reviewed` is, if it is one.
+fn pull_request_branch(project: &Project, reviewed: &Reviewed) -> Option<String> {
+    let number = reviewed.pull_request?;
+    let alias = project.repos[&reviewed.repo].alias.as_deref();
+    Some(format!(
+        "{}: pull request #{number} is the branch `{}`",
+        repo_label(&reviewed.repo, alias),
+        reviewed.branch
+    ))
 }
 
 /// The branch that `pick` means for the repo `key`. Reads a pull request with `gh`.
@@ -1072,11 +1148,6 @@ fn reviewed_pick(gh: &Gh, project: &Project, key: &str, pick: &Pick) -> Result<R
                     number,
                 });
             }
-            eprintln!(
-                "{}: pull request #{number} is the branch `{}`",
-                repo_label(key, repo.alias.as_deref()),
-                pull_request.head_branch
-            );
             (pull_request.head_branch, Some(number))
         }
     };
@@ -1351,15 +1422,52 @@ fn remember_passphrases(hosts: &[String]) -> Result<()> {
 
 /// Asks only a person at a terminal: scripts and agents get the error instead of a
 /// question nobody answers.
-fn confirm_missing_base(out: Output) -> impl FnOnce(&str, &str) -> bool {
+fn confirm_missing_base(out: Output) -> impl FnOnce(&str, &str) -> Result<bool> {
     move |repo, base| {
-        out.may_ask()
-            && confirm(
-                &format!(
-                    "branch `{base}` is not on the remote of `{repo}`.\nUse it as base anyway?"
-                ),
-                io::stdin().lock(),
-                io::stderr(),
-            )
+        if !out.may_ask() {
+            return Ok(false);
+        }
+        widgets::confirm(&format!(
+            "branch `{base}` is not on the remote of `{repo}`. Use it as base anyway?"
+        ))
+    }
+}
+
+/// The spinner of a clone, ended once by whatever comes first: a question or the end.
+struct Cloning {
+    key: String,
+    spinner: Cell<Option<Spinner>>,
+}
+
+impl Cloning {
+    fn start(key: &str) -> Self {
+        Git::never_show_progress();
+        let spinner = Spinner::start(&format!("Cloning {key}{}", theme::ELLIPSIS));
+        Self {
+            key: key.to_string(),
+            spinner: Cell::new(Some(spinner)),
+        }
+    }
+
+    fn done(&self) {
+        self.end(None);
+    }
+
+    /// The flags were checked before the clone, so only an error of git or ssh is the clone's.
+    fn end(&self, error: Option<&Error>) {
+        let Some(spinner) = self.spinner.take() else {
+            return;
+        };
+        match error {
+            None => spinner.done(&format!("Cloned {}", self.key)),
+            Some(
+                Error::CommandFailed { .. }
+                | Error::Ssh { .. }
+                | Error::Spawn { .. }
+                | Error::ToolNotFound(_)
+                | Error::UnexpectedOutput { .. },
+            ) => spinner.failed(&format!("Could not clone {}", self.key)),
+            Some(_) => spinner.clear(),
+        }
     }
 }

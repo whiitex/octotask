@@ -155,7 +155,7 @@ impl Cache {
 
 /// The slow part of a clone: at a terminal the user watches git's progress instead of a silent wait.
 fn fetch_whole_history(git: &Git) -> Result<()> {
-    if io::stderr().is_terminal() {
+    if !Git::progress_is_hidden() && io::stderr().is_terminal() {
         git.fetch_origin_showing_progress()
     } else {
         git.fetch_origin()
