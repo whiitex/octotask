@@ -49,7 +49,7 @@ Run the first three commands of `test` before you commit.
 ## The workspace
 
 - `crates/octotask-core` is the library: `src/config` for the project files, the registry and the locations, `src/adapters` for `git`, `gh` and `ssh`, `src/workspaces` for the workspaces and the dev changes, and `src/error.rs` for every error with its message, stable code and class.
-- `crates/octotask-cli` is the package `octotask` with the binary `octok`: `src/main.rs` for the commands, `src/prompts.rs` for the questions, `src/utils.rs` for printing and exit codes, `src/docs.rs` for `octok docs`, and `build.rs` to embed `docs/src` in the binary.
+- `crates/octotask-cli` is the package `octotask` with the binary `octok`: `src/main.rs` for the commands, `src/prompts.rs` for the questions, `src/widgets.rs` and `src/theme.rs` for how they look, `src/utils.rs` for printing and exit codes, `src/docs.rs` for `octok docs`, and `build.rs` to embed `docs/src` in the binary.
 - `plugins/octotask` holds the agent skill and its `plugin.json`: see [Driving octok from an agent](agents/overview.md).
 
 Each crate's `tests/` mirrors its `src/`, and each test folder is one test target declared in the crate's `Cargo.toml`.

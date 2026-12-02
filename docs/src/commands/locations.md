@@ -37,9 +37,9 @@ For a step by step setup see [Repositories on another machine](../guides/remote-
   A location given twice to the workspace or to one repository fails with ``the workspace is given more than one location`` or ``` `<repo>` is given more than one location```, before any machine is reached.
 - **Hosts:** `<host>` is any `ssh` destination, such as a `Host` of `~/.ssh/config` or `user@host`, with only letters, digits, `.`, `_`, `-` and `@`, not starting with `-`.
   User, port, key and jump hosts come from `~/.ssh/config`; since `:` always starts the path, give another port its own `Host`.
-- **Asked at a terminal:** `octok project init` and `octok repo add` ask for the location when no flag gives it, listing the machines of `~/.ssh/config` first.
-- **Asked for a new workspace:** when its repositories would live on more than one machine and no `--location` is given, `octok branch`, `octok checkout` and `octok pr review` list where each one would live and ask `Move repos (e.g. <repo>=local) [none]:`.
-  The answer takes the values of `--location`, separated by spaces, and Enter moves none.
+- **Asked at a terminal:** `octok project init` and `octok repo add` ask for the location when no flag gives it, from a list of this machine, the machines of `~/.ssh/config` and `Another machine…`.
+- **Asked for a new workspace:** when its repositories would live on more than one machine and no `--location` is given, `octok branch`, `octok checkout` and `octok pr review` ask which repos to move, each listed with where it would live, then ask where each of those goes.
+  Space picks a repo, and Enter with none picked moves none.
 - **Checked when set:** `octok` connects, creates the folder with `mkdir -p` and checks that `git` runs, but not its version, before saving anything.
   The project file keeps the absolute path, such as `location: api-dev-1:/home/ubuntu/.octotask`, so a change of the home moves nothing.
 - **Same layout:** the remote folder holds `cache/<project>/<repo>.git`, `workspaces/<project>/<workspace>/<repo>` and `dev/<project>/<repo>`, like `~/.octotask`.

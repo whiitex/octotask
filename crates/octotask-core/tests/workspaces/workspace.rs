@@ -293,7 +293,7 @@ fn create_workspace_reports_a_base_branch_missing_on_the_remote() {
         &fx.registry(),
         PROJECT,
         &repo,
-        |_, _| true,
+        |_, _| Ok(true),
         keep_project_base,
     )
     .unwrap();
@@ -1170,7 +1170,7 @@ fn status_tells_a_missing_base_branch_from_a_missing_cache() {
         &fx.registry(),
         PROJECT,
         &repo,
-        |_, _| true,
+        |_, _| Ok(true),
         keep_project_base,
     )
     .unwrap();

@@ -78,7 +78,7 @@ Use it when a task touches more than one repository.
 - **Failures are documents too:** `{"schema":1,"error":{"code":...,"message":...}}` and an exit code other than 0, the same codes as without `--json`.
   Decide on `code`, which never changes for a kind of error, and see [the exit codes](json-output.md#exit-codes) for what to do.
 - **Plain git underneath:** each checkout is a normal git working tree, and `octok` never pushes or opens a pull request.
-- **No question is asked:** `octok` asks only when stdin is a terminal and `--json` is not given.
+- **No question is asked:** `octok` asks only when stdin and stderr are terminals and `--json` is not given.
   A setting left out takes its default: `staging` and this machine for `octok project init`; no alias and the location and base branch of the project for `octok repo add`; the base branch for every repository that `octok pr review` does not name.
 - **What would need an answer is refused:** a base branch not on the remote (`base_not_found`), `octok pr review` with no `--pr` and no `--branch` (`nothing_to_review`), and `octok set-ssh-passphrase` (`needs_terminal`).
 - **`ssh` never asks either:** a passphrase or a host key to type fails at once with the error `ssh` (exit 7).

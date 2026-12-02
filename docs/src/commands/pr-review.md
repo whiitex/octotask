@@ -31,12 +31,12 @@ See the [command reference](../reference/commands.md#octok-pr-review) for the ge
 - **Output:** `` <repo>: pull request #12 is the branch `feat/login` `` goes to stderr before anything is created, and the path to stdout, so `cd "$(...)"` works.
 - **Default name:** `pr-<repo>-<number>` after the first pull request in project order, with the alias when there is one.
   With only `--branch`, the first branch names both: `--branch agent=fix/prompt` makes the workspace `fix-prompt` and the branch `fix/prompt` in the other repositories.
-- **The picker** lists the 15 newest open pull requests of each repository, titles cut to 72 characters.
-  Type a number to take a pull request, a name to take a branch, or Enter to stay on the base.
-  An answer that cannot be reviewed is asked again, and when `gh` cannot list, `octok` says why and still asks.
-  A repository without any prints `No open pull requests of <repo>.`
+- **The picker** lists the open pull requests of each repository, at most 100 and the newest first, each title cut to fit one row and to 72 characters.
+  `Another branch…` asks for a branch name, and `None, stay on base` takes nothing, as Enter does at first.
+  An answer that cannot be reviewed shows why and is asked again, and when `gh` cannot list, `octok` says why and still asks.
+  A repository without any shows `No open pull requests of <repo>`.
   Choosing nothing anywhere stops with `nothing to review`.
-- **No picker** with `--json` or without a terminal: give at least one `--pr` or `--branch`.
+- **No picker** with `--json`, or when stdin or stderr is not a terminal: give at least one `--pr` or `--branch`.
   It also does not start when the command cannot succeed, such as with no repositories or an invalid `--name`.
 - **Remembered:** the project file keeps what the workspace reviews until `octok rm`.
   The same command again prints the path and changes nothing, and [`octok checkout <name>`](workspaces.md) completes the workspace on the same branches.
@@ -98,10 +98,18 @@ workspaces:
 At a terminal, without `--pr` or `--branch`, each repository gets a question:
 
 ```text
-Open pull requests of shop-backend (backend):
-  #12  Add login endpoint  (feat/login, alice)
-  #13  Fix typo  (patch-1, alice, from a fork)
-Pull request or branch of shop-backend (backend) [none, base `staging`]:
+$ octok pr review
+✔ No open pull requests of shop-frontend (frontend)
+✔ Pull request of shop-frontend (frontend) · None, stay on base `staging`
+✔ 2 open pull requests of shop-backend (backend)
+✔ Pull request of shop-backend (backend) · #12 Add login endpoint
+• shop-backend (backend): pull request #12 is the branch `feat/login`
+✔ No open pull requests of shop-agent (agent)
+✔ Pull request of shop-agent (agent) · None, stay on base `staging`
+created workspace `pr-backend-12` in shop
+  branch from the remote: shop-backend
+  new branch from the base: shop-frontend, shop-agent
+/Users/you/.octotask/workspaces/shop/pr-backend-12
 ```
 
 ## Example: run it again and complete it

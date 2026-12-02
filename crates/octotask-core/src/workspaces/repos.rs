@@ -59,8 +59,8 @@ pub fn register_repo(
     registry: &Registry,
     project_name: &str,
     repo: &NewRepo,
-    allow_missing_base: impl FnOnce(&str, &str) -> bool,
-    choose_base: impl FnOnce(&str, &OriginBranches) -> Option<String>,
+    allow_missing_base: impl FnOnce(&str, &str) -> Result<bool>,
+    choose_base: impl FnOnce(&str, &OriginBranches) -> Result<Option<String>>,
 ) -> Result<String> {
     // On a throwaway copy: validates the input and resolves the key before the slow clone.
     let mut draft = registry.load_project(project_name)?;
@@ -77,11 +77,11 @@ pub fn register_repo(
     let register = || {
         let chosen_base = match repo.base {
             Some(_) => None,
-            None => choose_base(&key, &cache.git().origin_branches()?),
+            None => choose_base(&key, &cache.git().origin_branches()?)?,
         };
         draft.set_repo_base(&key, chosen_base.as_deref().or(repo.base))?;
         let base = draft.effective_base(&draft.repos[&key]);
-        if !cache.git().origin_branch_exists(base)? && !allow_missing_base(&key, base) {
+        if !cache.git().origin_branch_exists(base)? && !allow_missing_base(&key, base)? {
             return Err(Error::BaseNotFound {
                 repo: key.clone(),
                 base: base.to_string(),
@@ -138,7 +138,7 @@ pub fn update_repo(
     project_name: &str,
     name: &str,
     changes: &RepoChanges,
-    allow_missing_base: impl FnOnce(&str, &str) -> bool,
+    allow_missing_base: impl FnOnce(&str, &str) -> Result<bool>,
 ) -> Result<String> {
     let home = registry.home();
     let project = registry.load_project(project_name)?;
@@ -357,10 +357,10 @@ fn check_against_remote(
     key: &str,
     url: &str,
     base: &str,
-    allow_missing_base: impl FnOnce(&str, &str) -> bool,
+    allow_missing_base: impl FnOnce(&str, &str) -> Result<bool>,
 ) -> Result<()> {
     cache.fetch(url)?;
-    if cache.git().origin_branch_exists(base)? || allow_missing_base(key, base) {
+    if cache.git().origin_branch_exists(base)? || allow_missing_base(key, base)? {
         Ok(())
     } else {
         Err(Error::BaseNotFound {
