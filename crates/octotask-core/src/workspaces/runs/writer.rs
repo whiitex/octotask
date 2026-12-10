@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use super::{
     LATEST, LOCK_FILE, Outcome, RepoRun, RunDir, RunSummary, SUMMARY_FILE, TIMELINE_FILE,
-    files_path, is_live, list_runs, terminal_path,
+    files_path, is_live, list_runs, plain_text, terminal_path,
 };
 use crate::utils::{create_parent, lock_exclusive, write_atomic_in_existing_dir};
 use crate::{Error, Home, Result};
@@ -131,7 +131,7 @@ impl RunLog {
     fn write_line(&mut self, index: usize, line: &str) -> Result<()> {
         let terminal = self.terminals[index].write(&format!("{line}\n"));
         let time = ZonedDateTime::now().strftime("%H:%M:%S%.3f");
-        let entry = format!("{time} {} | {line}\n", self.labels[index]);
+        let entry = format!("{time} {} | {}\n", self.labels[index], plain_text(line));
         let timeline = self.timeline.write(&entry);
         terminal.and(timeline)
     }

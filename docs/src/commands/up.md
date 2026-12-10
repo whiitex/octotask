@@ -28,7 +28,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 ## Rules
 
 - **Commands** are plain `sh` text, saved in the [project file](../reference/configuration.md).
-  They run in the checkout of the repository, on the machine where it lives, with an empty stdin and the env values in the environment.
+  They run in the checkout of the repository, on the machine where it lives, with the env values in the environment.
   `octok` prints a command only in the `$` line before running it, and never prints env values.
 - **Env values:** a name is letters, digits and `_`, not starting with a digit; a value is any text on one line.
   Templates work only in env values; in commands, read the variable as the shell does, as in `$PORT`.
@@ -37,13 +37,17 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 - **Nothing starts unless all can:** a named repository without a run command, a missing checkout or an undefined value stops `octok up` before anything starts.
 - **Setup** runs before the run command until it succeeds once in a checkout, and again when its text changes.
   A failed setup skips that repository only.
+- **Colors:** each command runs at a terminal of its own, 80 columns wide, that gets no input, so a program that colors only a terminal keeps its colors.
+  `TERM` is `xterm-256color` when it is unset or `dumb`.
+  The panes and a terminal show the colors; `--json`, `timeline.log` and a stdout that is not a terminal get the lines without them.
+  Without `script` on the machine of the repository, the commands print to `octok` directly, as without a terminal.
 - **Output:** without panes, each line has the repository in front, on stdout.
   `octok`'s own lines, such as `stopping...` and how each repository ended, go to stderr.
   `--json` prints one event per line: see [JSON output](../agents/json-output.md#octok-up).
 - **Panes:** in WezTerm and Ghostty on macOS, when stdout is a terminal and without `--json` or `--inline`, each repository opens in a pane titled with its alias or key.
   The panes form one column on the right of the pane `octok up` runs in, in equal heights, and the focus stays where it was.
   That pane then shows only `octok`'s own lines.
-  A pane follows the `terminal.log` of its repository, so its commands do not run in it: closing a pane stops nothing, and the output has no colors when a program colors only a terminal.
+  A pane follows the `terminal.log` of its repository, so its commands do not run in it: closing a pane stops nothing.
   After a stop every pane closes; when the commands end by themselves, only the panes of the repositories that failed stay open, until `Ctrl-C` in them (in Ghostty, then any key).
   If a pane cannot be opened, a `warning:` line says why and the output stays in one stream.
 - **Logs:** every run is saved on this machine, and `octok up` first prints `logs: <run folder>` on stderr.

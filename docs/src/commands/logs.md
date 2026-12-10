@@ -16,7 +16,7 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
 |---|---|
 | `octok repo set <repo> --log <path>` | Declares a log path: see [Repositories](repo.md). |
 | `octok logs` | Prints one line per repository of the last run, with how it ended and its terminal log, then the run folder. |
-| `octok logs <repo>` | Prints the terminal log of the repository, from the last run that started it. |
+| `octok logs <repo>` | Prints the terminal log of the repository, from the last run that started it, with its colors only at a terminal. |
 | `... -b <branch>` | Reads the workspace of that branch, from anywhere. |
 | `... --run <id>` | Reads the run `<id>` instead of the last one. |
 | `... --json` | Prints the run as one document: see [JSON output](../agents/json-output.md#octok-logs). |
@@ -26,9 +26,9 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
 - **Run folder:** each `octok up` writes `~/.octotask/logs/<project>/<workspace>/<run>/`, or the same under `OCTOTASK_HOME`.
   It is on the machine that runs `octok up`, also for a repository on [another machine](locations.md).
 - **Files:** `run.json` is the summary of the run, and `run.lock` is held while it runs.
-  `repos/<repo key>/terminal.log` is what the repository printed, as it is, with the `$ <command>` lines and a last line that says how it ended.
+  `repos/<repo key>/terminal.log` is what the repository printed, as it is, colors included, with the `$ <command>` lines and a last line that says how it ended.
   A pane of [`octok up`](up.md#rules) shows this file.
-  `timeline.log` has every line of every repository in the order they came, as `HH:MM:SS.mmm <repo> | <line>`.
+  `timeline.log` has every line of every repository in the order they came, as `HH:MM:SS.mmm <repo> | <line>`, without colors.
   `repos/<repo key>/files/` holds the copies of the log files of the repository.
 - **Log files:** for each `--log` path of a repository, `octok up` copies the files changed there since the run started to `repos/<repo key>/files/`, under the same path as in the checkout.
   It copies every 5 seconds while the commands of the repository run, and one last time after they end, before `octok up` returns.

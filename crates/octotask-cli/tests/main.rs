@@ -3900,6 +3900,137 @@ fn up_says_where_its_logs_are() {
     assert!(Path::new(logs).join("run.json").is_file(), "{logs}");
 }
 
+/// Prints in red only at a terminal, then the `TERM` it sees.
+const RED_AT_A_TERMINAL: &str =
+    r#"test -t 0 && test -t 1 && test -t 2 && printf '\033[31mred\033[0m\n'; echo "term=$TERM""#;
+
+/// The repo `frontend` in the workspace `feat-login`, which runs `RED_AT_A_TERMINAL`.
+fn env_printing_red_at_a_terminal() -> Env {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["repo", "set", "frontend", "--run", RED_AT_A_TERMINAL])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env
+}
+
+#[test]
+fn up_runs_the_commands_at_a_terminal_and_keeps_their_colors_in_the_terminal_log() {
+    let env = env_printing_red_at_a_terminal();
+
+    let printed = env.stdout(&["up", "--branch", "feat/login"]);
+
+    assert_eq!(
+        printed,
+        format!(
+            "frontend | $ {RED_AT_A_TERMINAL}\nfrontend | red\nfrontend | term=xterm-256color\n"
+        )
+    );
+    let run = last_run_dir(&env);
+    let terminal_log = fs::read_to_string(run.join("repos/frontend/terminal.log")).unwrap();
+    assert!(
+        terminal_log.contains("\x1b[31mred\x1b[0m\n"),
+        "{terminal_log:?}"
+    );
+    let timeline = fs::read_to_string(run.join("timeline.log")).unwrap();
+    assert!(timeline.contains(" frontend | red\n"), "{timeline:?}");
+    let logs = env.stdout(&["logs", "frontend", "--branch", "feat/login"]);
+    assert!(logs.contains("\nred\n"), "{logs:?}");
+}
+
+#[test]
+fn up_gives_the_commands_its_term_unless_it_is_unset_or_dumb() {
+    let env = env_printing_red_at_a_terminal();
+
+    for (term, seen) in [
+        (None, "xterm-256color"),
+        (Some("dumb"), "xterm-256color"),
+        (Some("screen"), "screen"),
+    ] {
+        let mut up = env.octok(&["up", "--branch", "feat/login"]);
+        match term {
+            Some(term) => up.env("TERM", term),
+            None => up.env_remove("TERM"),
+        };
+        let out = up.output().unwrap();
+
+        let printed = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            printed.contains(&format!("frontend | term={seen}\n")),
+            "{term:?}: {printed}"
+        );
+    }
+}
+
+#[test]
+fn up_shows_the_colors_of_the_commands_at_a_terminal() {
+    let env = env_printing_red_at_a_terminal();
+
+    let printed = finish(env.terminal(&["up", "--branch", "feat/login"]));
+
+    assert!(
+        printed.contains("frontend | \x1b[31mred\x1b[0m"),
+        "{printed:?}"
+    );
+}
+
+#[test]
+fn up_json_prints_the_output_of_the_commands_without_colors() {
+    let env = env_printing_red_at_a_terminal();
+
+    let printed = env.stdout(&["up", "--branch", "feat/login", "--json"]);
+
+    assert!(
+        printed.contains(r#"{"schema":1,"event":"output","repo":"frontend","line":"red"}"#),
+        "{printed}"
+    );
+}
+
+#[test]
+fn up_runs_the_commands_on_the_other_machine_at_a_terminal() {
+    let env = Env::with_repos(&[]);
+    env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
+        .assert()
+        .success();
+    env.octok(&["repo", "set", "backend", "--run", RED_AT_A_TERMINAL])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    let out = env
+        .octok(&["up", "--branch", "feat/login"])
+        .env_remove("TERM")
+        .output()
+        .unwrap();
+
+    let printed = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        printed.ends_with("backend | red\nbackend | term=xterm-256color\n"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn up_without_script_runs_the_commands_without_a_terminal() {
+    let env = env_printing_red_at_a_terminal();
+    let tools = ["git", "sh", "cat", "mkfifo", "mktemp", "rm", "sleep", "wc"];
+
+    let out = env
+        .octok(&["up", "--branch", "feat/login"])
+        .env("PATH", path_with_only(&env, &tools))
+        .env("TERM", "dumb")
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout).unwrap();
+    assert!(printed.ends_with("frontend | term=dumb\n"), "{printed}");
+}
+
 #[test]
 fn up_warns_once_when_its_run_folder_cannot_be_written() {
     let env = Env::with_repos(&["frontend"]);
@@ -4414,13 +4545,23 @@ fn the_commands_on_the_other_machine_stop_when_octok_goes_silent() {
 
 /// The workspace `feat-login` with `frontend` (alias `web`), `backend` and `docs`, each run
 /// once by `octok up` with a command that ends in its own way.
+/// Kills the shell that runs the command: the first ancestor that leads its process group
+/// without leading a session, as the shell at the terminal of the command does.
+const KILL_THE_SHELL_OF_OCTOK: &str = r#"p=$PPID
+while [ "$p" -gt 1 ]; do
+    set -- $(ps -o pgid= -o stat= -p "$p")
+    case $2 in *s*) ;; *) [ "$1" = "$p" ] && exec kill -9 "$p" ;; esac
+    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+done
+exit 1"#;
+
 fn env_with_a_run() -> Env {
     let env = Env::with_repos(&["frontend", "backend", "docs"]);
     let commands = [
         ("frontend", "echo hello"),
         ("backend", "exit 3"),
         // Kills the shell of octok that runs the command, as the OOM killer would.
-        ("docs", "kill -9 $PPID"),
+        ("docs", KILL_THE_SHELL_OF_OCTOK),
     ];
     for (repo, run) in commands {
         env.octok(&["repo", "set", repo, "--run", run])
