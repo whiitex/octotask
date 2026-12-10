@@ -6,11 +6,27 @@ mod writer;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use octotask_core::{RunState, find_run, start_workspace};
+use octotask_core::{RunState, find_run, plain_text, start_workspace};
 use serde_json::Value;
 
 use crate::up::{WORKSPACE, workspace_with_commands};
 use crate::{Fixture, PROJECT};
+
+#[test]
+fn plain_text_leaves_out_the_escape_sequences_of_a_terminal() {
+    let cases = [
+        ("\x1b[1;31mred\x1b[0m and bold", "red and bold"),
+        ("\x1b]8;;https://example.com\x07link\x1b]8;;\x1b\\", "link"),
+        ("a\x1b(Bb\x1b7c", "abc"),
+        ("50%\r100%", "50%\r100%"),
+        ("cut \x1b[3", "cut "),
+        ("plain", "plain"),
+    ];
+
+    for (raw, plain) in cases {
+        assert_eq!(plain_text(raw), plain, "{raw:?}");
+    }
+}
 
 fn workspace_logs(fx: &Fixture) -> PathBuf {
     fx.home_dir().join("logs").join(PROJECT).join(WORKSPACE)

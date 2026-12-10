@@ -19,7 +19,7 @@ pub use repos::{
     FetchOutcome, NewRepo, RepoChanges, RepoResult, WorkspaceRepoChanges, check_remote_branch,
     fetch_repos, register_repo, unregister_repo, update_repo, update_workspace_repo,
 };
-pub use runs::{Outcome, RepoRun, Run, RunState, RunSummary, find_run};
+pub use runs::{Outcome, RepoRun, Run, RunState, RunSummary, find_run, plain_text};
 pub use up::{Running, Stopper, UpEvent, start_workspace};
 pub use workspace::{
     Checkout, CheckoutOutcome, NewCheckout, NewWorkspace, Placement, PullOutcome, RepoStatus,

@@ -256,7 +256,7 @@ One document per line, until every repository has ended.
 | `event` | Meaning |
 |---|---|
 | `started` | The first line. `repos` are the keys of the repositories that were started, and `logs` is the [run folder](../commands/logs.md). |
-| `output` | One line that the repository printed, on stdout or stderr. A `line` that starts with `$ ` is a command that `octok` runs. |
+| `output` | One line that the repository printed, on stdout or stderr, without its colors. A `line` that starts with `$ ` is a command that `octok` runs. |
 | `exited` | The commands of the repository ended. |
 | `warning` | A write to the run folder, or a copy of the log files of a repository, failed: `message` says what. The commands go on. |
 

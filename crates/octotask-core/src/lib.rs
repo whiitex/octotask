@@ -22,8 +22,8 @@ pub use workspaces::{
     Opened, Outcome, Panes, Placement, PullOutcome, RepoChanges, RepoResult, RepoRun, RepoStatus,
     Run, RunState, RunSummary, Running, Status, Stopper, UpEvent, WorkspaceRepoChanges,
     WorkspaceStatus, check_remote_branch, checkout_workspace, create_workspace, dev_changes,
-    fetch_repos, find_run, locate_workspace, open_panes, open_workspace, pull_workspace,
-    register_repo, remove_project, remove_workspace, remove_workspace_and_logs, review_workspace,
-    save_dev_changes, set_project_location, start_workspace, status, unregister_repo, update_repo,
-    update_workspace_repo, workspace_name, workspace_path,
+    fetch_repos, find_run, locate_workspace, open_panes, open_workspace, plain_text,
+    pull_workspace, register_repo, remove_project, remove_workspace, remove_workspace_and_logs,
+    review_workspace, save_dev_changes, set_project_location, start_workspace, status,
+    unregister_repo, update_repo, update_workspace_repo, workspace_name, workspace_path,
 };

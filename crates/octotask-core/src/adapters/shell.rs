@@ -14,9 +14,15 @@ use crate::{Error, Location, Result};
 ///
 /// Stdin starts with the env of the commands, as `NAME=value` lines and an empty one: not argv.
 ///
-/// A stop is SIGTERM to the whole process group, and SIGKILL ten seconds later to what
-/// is still there. The group gets the same treatment when the commands end by themselves,
-/// so nothing they started outlives them.
+/// Each command runs at a terminal of its own, made by `script`, so that it prints in
+/// color: the output that octok reads is what that terminal shows. Without `script`, the
+/// commands write to octok directly.
+///
+/// A stop is SIGTERM to the commands, and SIGKILL ten seconds later to what is still there.
+/// The commands get the same treatment when they end by themselves, so nothing they started
+/// outlives them. At a terminal the commands have a process group of their own, kept in
+/// `$scratch/group`, and `script` stays out of the stop: a signaled `script` kills its
+/// command without letting it finish, and prints about it.
 ///
 /// With `$4`, a number of seconds, octok also writes to stdin every few seconds, and that
 /// long a silence is a stop too: a connection that died without closing never closes stdin.
@@ -34,6 +40,37 @@ done
 cd "$dir" || exit
 exec 3<&0
 trap 'stopping=1' TERM
+
+# The `script` of util-linux takes the command with `-c`, the one of BSD after the file.
+terminal=
+if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
+    terminal=util-linux
+elif script -q /dev/null true </dev/null >/dev/null 2>&1; then
+    terminal=bsd
+fi
+[ -z "$terminal" ] || scratch=$(mktemp -d) || terminal=
+
+# Run by `sh` at the terminal: records its group, then runs the command `$OCTOK_COMMAND`.
+# The terminal has no size until it is given one. Without the trap, `script` of BSD would
+# report a command that a signal ended as the signal number, not as 128 plus it; this
+# shell's own stderr is dropped, where it would write `Terminated` for it.
+at_terminal='printf %s "$$" >"$OCTOK_GROUP"
+stty cols 80 rows 24 2>/dev/null
+case $TERM in "" | dumb) export TERM=xterm-256color ;; esac
+if [ -n "$OCTOK_SHELL" ]; then SHELL=$OCTOK_SHELL; else unset SHELL; fi
+command=$OCTOK_COMMAND
+unset OCTOK_COMMAND OCTOK_GROUP OCTOK_SHELL
+trap : TERM
+exec 3>&2 2>/dev/null
+sh -c "$command" 2>&3 3>&-
+exit "$?"'
+
+# Sends the signal `$1` to the process group of the last command at a terminal.
+signal_terminal() {
+    [ -n "$terminal" ] || return 0
+    group=$(cat "$scratch/group" 2>/dev/null)
+    [ -z "$group" ] || kill -"$1" -"$group" 2>/dev/null
+}
 
 # Returns when octok asks for a stop, or when this shell is signaled.
 await_stop() {
@@ -60,11 +97,36 @@ await_stop() {
     trap 'signaled=1' TERM
     await_stop
     exec 3<&-
-    [ -n "$signaled" ] || kill -TERM 0
+    if [ -z "$signaled" ]; then
+        signal_terminal TERM
+        if [ -n "$terminal" ]; then kill -TERM "$$"; else kill -TERM 0; fi
+    fi
     sleep 10
-    kill -KILL 0
+    group=
+    [ -z "$terminal" ] || group=$(cat "$scratch/group" 2>/dev/null)
+    [ -z "$terminal" ] || rm -rf "$scratch"
+    # One call: this shell must still be there for the second group, and the commands
+    # must die before the main shell sees them end and exits by itself.
+    kill -KILL ${group:+"-$group"} 0
 } >/dev/null 2>&1 &
 exec 3<&-
+
+# Runs the command `$1` at a terminal whose input stays open and empty: `script` of BSD
+# echoes `^D` when its input ends, and fails on a FIFO. `cat` ends with the writer of the
+# FIFO, once `script` has ended.
+run_at_terminal() {
+    rm -f "$scratch/input"
+    mkfifo "$scratch/input" || exec sh -c "$1"
+    cat "$scratch/input" 2>/dev/null | {
+        exec 4>"$scratch/input"
+        export OCTOK_COMMAND="$1" OCTOK_GROUP="$scratch/group" OCTOK_SHELL="${SHELL-}"
+        if [ "$terminal" = util-linux ]; then
+            SHELL=/bin/sh script -qec "$at_terminal" /dev/null 4>&-
+        else
+            script -q /dev/null sh -c "$at_terminal" 4>&-
+        fi
+    }
+}
 
 # Runs the command `$1` to its end, with the environment `$2...`, and leaves its exit status
 # in `$status`. A trapped signal ends `wait` early, with the command still running.
@@ -79,7 +141,7 @@ supervised() {
             export "$1"
             shift
         done
-        exec sh -c "$1"
+        if [ -n "$terminal" ]; then run_at_terminal "$1"; else exec sh -c "$1"; fi
     ) </dev/null &
     command=$!
     wait "$command" 2>/dev/null
@@ -101,7 +163,10 @@ fi
 if [ "$status" -eq 0 ] && [ -z "$stopping" ]; then
     supervised "$run" "$@"
 fi
-[ -n "$stopping" ] || kill -TERM 0
+if [ -z "$stopping" ]; then
+    signal_terminal TERM
+    kill -TERM 0
+fi
 exit "$status"
 "#;
 

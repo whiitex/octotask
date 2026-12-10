@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
 use super::log_files::LogFiles;
-use super::runs::{Outcome, RepoStart, RunLog};
+use super::runs::{Outcome, RepoStart, RunLog, plain_text};
 use super::workspace::{Member, chosen_keys, members_of_existing, only_chosen};
 use crate::adapters::{Commands, Lifeline, Supervised, require_rsync, supervise};
 use crate::{Error, Home, Project, Result};
@@ -24,8 +24,12 @@ const COPY_INTERVAL: Duration = Duration::from_secs(5);
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum UpEvent<'a> {
     /// One line shown for a repo: a command octok runs, after `$ `, or what it wrote to
-    /// stdout or stderr.
-    Output { repo: &'a str, line: &'a str },
+    /// stdout or stderr, colors included. A document has it without them.
+    Output {
+        repo: &'a str,
+        #[serde(serialize_with = "without_colors")]
+        line: &'a str,
+    },
     Exited {
         repo: &'a str,
         #[serde(flatten, serialize_with = "code_and_signal")]
@@ -34,6 +38,13 @@ pub enum UpEvent<'a> {
     },
     /// Something about the logs failed: the commands go on.
     Warning { message: &'a str },
+}
+
+fn without_colors<S: Serializer>(
+    line: &&str,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_str(&plain_text(line))
 }
 
 /// `code` is `null` for a command ended by a signal, and `signal` is `null` otherwise.

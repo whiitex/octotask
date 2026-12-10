@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::fs::File;
-use std::io::{self, IsTerminal};
+use std::fs;
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use octotask_core::{
     Checkout, CheckoutOutcome, Commit, DevChanges, Error, ErrorKind, FetchOutcome, NewWorkspace,
     Opened, Outcome, Placement, Project, PullOutcome, Registry, RepoResult, RepoRun, Result, Run,
-    RunState, Status, UpEvent, WorkspaceStatus, resolve_location,
+    RunState, Status, UpEvent, WorkspaceStatus, plain_text, resolve_location,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -349,7 +349,7 @@ fn split_repo_location(value: &str) -> Option<(&str, &str)> {
 /// The output of the repos goes to stdout, and what octok says about them to stderr.
 pub(crate) fn print_up_event(labels: &HashMap<String, String>, event: UpEvent) {
     match event {
-        UpEvent::Output { repo, line } => println!("{} | {line}", labels[repo]),
+        UpEvent::Output { repo, line } => println!("{} | {}", labels[repo], for_stdout(line)),
         UpEvent::Exited {
             repo,
             status,
@@ -494,9 +494,20 @@ fn copy_to_stdout(path: &Path) -> Result<()> {
         path: path.to_path_buf(),
         source,
     };
-    let mut file = File::open(path).map_err(io_error)?;
-    io::copy(&mut file, &mut io::stdout().lock()).map_err(io_error)?;
-    Ok(())
+    let text = fs::read_to_string(path).map_err(io_error)?;
+    io::stdout()
+        .lock()
+        .write_all(for_stdout(&text).as_bytes())
+        .map_err(io_error)
+}
+
+/// `text` as stdout shows it: with its colors only at a terminal.
+fn for_stdout(text: &str) -> std::borrow::Cow<'_, str> {
+    if io::stdout().is_terminal() {
+        text.into()
+    } else {
+        plain_text(text)
+    }
 }
 
 /// One JSON document on one line of stdout: `value` with the version of the documents.

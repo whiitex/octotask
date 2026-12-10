@@ -4,11 +4,13 @@
 mod reader;
 mod writer;
 
+use std::borrow::Cow;
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::str::Chars;
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +26,22 @@ const SUMMARY_FILE: &str = "run.json";
 const TIMELINE_FILE: &str = "timeline.log";
 const TERMINAL_FILE: &str = "terminal.log";
 const FILES_DIR: &str = "files";
+
+/// `text` without the escape sequences of a terminal, such as its colors.
+pub fn plain_text(text: &str) -> Cow<'_, str> {
+    if !text.contains('\x1b') {
+        return Cow::Borrowed(text);
+    }
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => skip_escape_sequence(&mut chars),
+            _ => plain.push(c),
+        }
+    }
+    Cow::Owned(plain)
+}
 
 /// How the commands of a repo ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,4 +196,37 @@ fn files_path(dir: &Path, key: &str) -> PathBuf {
 
 fn repo_dir(dir: &Path, key: &str) -> PathBuf {
     dir.join("repos").join(key)
+}
+
+/// Skips the rest of a sequence that starts with an escape character, as ECMA-48 defines them.
+fn skip_escape_sequence(chars: &mut Chars) {
+    match chars.next() {
+        Some('[') => skip_through(chars, '\x40'..='\x7e'),
+        Some(']' | 'P' | 'X' | '^' | '_') => skip_control_string(chars),
+        Some(' '..='/') => skip_through(chars, '0'..='~'),
+        _ => {}
+    }
+}
+
+/// Skips up to the first character in `last`, included.
+fn skip_through(chars: &mut Chars, last: std::ops::RangeInclusive<char>) {
+    for c in chars.by_ref() {
+        if last.contains(&c) {
+            break;
+        }
+    }
+}
+
+/// Skips a control string, such as the link of a terminal, up to its end: BEL, or ESC `\`.
+fn skip_control_string(chars: &mut Chars) {
+    while let Some(c) = chars.next() {
+        match c {
+            '\x07' => break,
+            '\x1b' => {
+                chars.next();
+                break;
+            }
+            _ => {}
+        }
+    }
 }

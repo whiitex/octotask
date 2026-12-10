@@ -41,7 +41,7 @@ workspaces:
 - **A teammate's branch in one command.** `octok checkout feat/login` builds the workspace of a branch that already exists.
 - **Pull requests side by side.** `octok pr review` puts each repository on the pull request or branch you choose.
 - **Isolated workspaces.** Each workspace is a set of `git worktree`s, so features stay open side by side with no stashing.
-- **One command to start everything.** `octok up` starts every repository that has a run command, stops them all at `Ctrl-C`, and saves what each one printed for `octok logs`.
+- **One command to start everything.** `octok up` starts every repository that has a run command at a terminal of its own, so its colors stay, stops them all at `Ctrl-C`, and saves what each one printed for `octok logs`.
 - **Plain git underneath.** Your own `git`, credentials, SSH config and hooks apply.
 - **Repos on other machines.** A repository can live on a VM reached over `ssh`: `octok` runs the same commands there, and a new workspace can move any repository to another machine.
 - **Dev changes that follow you.** Local-only edits and files such as `.env` are saved once, put into every new workspace and kept out of every commit.
@@ -52,6 +52,7 @@ workspaces:
 Requires macOS or Linux and `git` 2.37 or newer.
 `gh`, signed in, is needed only for `octok pr review`, `ssh` only for repositories on another machine, and one of `code`, `cursor`, `windsurf` or `codium` only for `octok open`.
 Repositories with log files need `rsync` on this machine, and `find` on the machine of each such repository, with `rsync` too when it lives elsewhere.
+`octok up` runs each command at a terminal with `script`, which macOS and Linux have: without it, the commands run without colors.
 
 From a release, for example on Apple silicon:
 
