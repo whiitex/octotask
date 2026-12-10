@@ -53,7 +53,8 @@ fi
 # Run by `sh` at the terminal: records its group, then runs the command `$OCTOK_COMMAND`.
 # The terminal has no size until it is given one. Without the trap, `script` of BSD would
 # report a command that a signal ended as the signal number, not as 128 plus it; this
-# shell's own stderr is dropped, where it would write `Terminated` for it.
+# shell's own stderr is dropped, where it would write `Terminated` for it. The subshell
+# keeps that so in `dash`, which holds a command's redirections while it waits for it.
 at_terminal='printf %s "$$" >"$OCTOK_GROUP"
 stty cols 80 rows 24 2>/dev/null
 case $TERM in "" | dumb) export TERM=xterm-256color ;; esac
@@ -62,7 +63,7 @@ command=$OCTOK_COMMAND
 unset OCTOK_COMMAND OCTOK_GROUP OCTOK_SHELL
 trap : TERM
 exec 3>&2 2>/dev/null
-sh -c "$command" 2>&3 3>&-
+(exec sh -c "$command" 2>&3 3>&-)
 exit "$?"'
 
 # Sends the signal `$1` to the process group of the last command at a terminal.
