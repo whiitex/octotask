@@ -92,6 +92,11 @@ impl Home {
         self.dev_changes_dirs(project).join(repo)
     }
 
+    /// Held while `octok up` chooses its ports, until its run folder says which.
+    pub fn ports_lock_file(&self) -> PathBuf {
+        self.root.join("ports.lock")
+    }
+
     pub fn logs_root(&self) -> PathBuf {
         self.root.join("logs")
     }

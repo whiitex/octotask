@@ -1,14 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use indexmap::IndexMap;
 use octotask_core::{
     Checkout, CheckoutOutcome, Commit, DevChanges, Error, ErrorKind, FetchOutcome, NewWorkspace,
-    Opened, Outcome, Placement, Project, PullOutcome, Registry, RepoResult, RepoRun, Result, Run,
-    RunState, Status, UpEvent, WorkspaceStatus, plain_text, resolve_location,
+    Opened, Outcome, Placement, Project, PullOutcome, Registry, Repo, RepoResult, RepoRun, Result,
+    Run, RunState, Status, UpEvent, WorkspaceRepo, WorkspaceStatus, plain_text, resolve_location,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -127,6 +128,7 @@ pub(crate) struct ProjectDocument {
     project: String,
     base: String,
     location: String,
+    ports: IndexMap<String, String>,
     file: PathBuf,
     /// The repos cloned again where the project moved, when it did.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,6 +144,7 @@ impl ProjectDocument {
             file: registry.home().project_file(name),
             project: project.name,
             base: project.base,
+            ports: project.ports,
             repos: None,
         })
     }
@@ -165,6 +168,64 @@ impl<'a> RepoDocument<'a> {
             repo: repo_row(project, key),
         }
     }
+}
+
+/// The settings of a project, as saved in its file: commands and env values included.
+#[derive(Serialize)]
+pub(crate) struct ProjectConfig {
+    file: PathBuf,
+    config: Project,
+}
+
+impl ProjectConfig {
+    pub(crate) fn read(registry: &Registry, name: &str) -> Result<Self> {
+        Ok(Self {
+            file: registry.home().project_file(name),
+            config: registry.load_project(name)?,
+        })
+    }
+}
+
+/// The settings of a repo, and those it has in each workspace that has any.
+#[derive(Serialize)]
+pub(crate) struct RepoConfig<'a> {
+    project: &'a str,
+    key: &'a str,
+    config: &'a Repo,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    workspaces: BTreeMap<&'a str, &'a WorkspaceRepo>,
+}
+
+impl<'a> RepoConfig<'a> {
+    /// `repo` is a key or an alias.
+    pub(crate) fn new(project: &'a Project, repo: &str) -> Result<Self> {
+        let key = project.resolve_repo(repo)?;
+        let workspaces = project
+            .workspaces
+            .iter()
+            .filter_map(|(name, settings)| Some((name.as_str(), settings.repos.get(key)?)))
+            .collect();
+        Ok(Self {
+            project: &project.name,
+            key,
+            config: &project.repos[key],
+            workspaces,
+        })
+    }
+}
+
+/// `api=9100 web=23411`.
+pub(crate) fn ports_text(ports: &IndexMap<String, u16>) -> String {
+    let pairs = ports.iter().map(|(name, port)| format!("{name}={port}"));
+    pairs.collect::<Vec<_>>().join(" ")
+}
+
+/// Prints a document as YAML, for people: the format of the project file, each value on
+/// one line.
+pub(crate) fn print_yaml<T: Serialize>(document: &T) {
+    let options = serde_saphyr::ser_options! { prefer_block_scalars: false };
+    let yaml = serde_saphyr::to_string_with_options(document, options);
+    print!("{}", yaml.expect("a document always serializes"));
 }
 
 pub(crate) fn print_projects(out: Output, projects: &[String], default: Option<&str>) {
@@ -471,6 +532,42 @@ fn print_run_rows(run: &Run) {
         );
     }
     println!("{}", run.path.display());
+}
+
+/// Every live run: a line with its project, workspace and ports, then a row per repo.
+pub(crate) fn print_services(out: Output, runs: &[Run]) {
+    let runs_documents: Vec<_> = runs.iter().map(|run| run_document(run, None)).collect();
+    out.result(&json!({"runs": runs_documents}), |_| {
+        if runs.is_empty() {
+            println!("no `octok up` is running");
+        }
+        for run in runs {
+            print_service_rows(run);
+        }
+    });
+}
+
+fn print_service_rows(run: &Run) {
+    let summary = &run.summary;
+    match summary.ports.is_empty() {
+        true => println!("{}  {}", summary.project, summary.workspace),
+        false => println!(
+            "{}  {}  ports: {}",
+            summary.project,
+            summary.workspace,
+            ports_text(&summary.ports)
+        ),
+    }
+    let labels: Vec<&str> = summary.repos.iter().map(RepoRun::label).collect();
+    let label_width = max_width(labels.iter().copied());
+    let location_width = max_width(summary.repos.iter().map(|repo| repo.location.as_str()));
+    for (repo, label) in summary.repos.iter().zip(labels) {
+        println!(
+            "  {label:label_width$}  {:location_width$}  {}",
+            repo.location,
+            how_it_ended(repo, run.state)
+        );
+    }
 }
 
 /// A repo without an outcome is still running, or was when octok was killed.

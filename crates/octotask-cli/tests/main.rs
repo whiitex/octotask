@@ -639,6 +639,151 @@ fn project_ls_text_marks_default() {
 }
 
 #[test]
+fn project_show_prints_the_saved_config() {
+    let env = Env::with_repos(&["api"]);
+    env.octok(&[
+        "repo",
+        "set",
+        "api",
+        "--run",
+        "uv run main.py",
+        "--env",
+        "PORT=9005",
+    ])
+    .assert()
+    .success();
+    let file = env.dir.path().join("projects/deeptree.yaml");
+    let text = env.stdout(&["project", "show"]);
+    assert!(
+        text.contains(&format!("file: {}", file.display())),
+        "{text}"
+    );
+    assert!(text.contains("run: uv run main.py"), "{text}");
+    assert!(text.contains("PORT: \"9005\""), "{text}");
+
+    let show = env.json(&["project", "show", "--json"]);
+    assert_eq!(show["schema"], 1);
+    assert_eq!(show["file"], file.to_str().unwrap());
+    assert_eq!(show["config"]["name"], "deeptree");
+    assert_eq!(show["config"]["repos"]["api"]["env"]["PORT"], "9005");
+}
+
+#[test]
+fn project_show_reads_the_project_of_dash_p() {
+    let env = Env::with_repos(&[]);
+    env.octok(&["project", "init", "side", "--base", "develop"])
+        .assert()
+        .success();
+    let show = env.json(&["project", "show", "-p", "deeptree", "--json"]);
+    assert_eq!(show["config"]["name"], "deeptree");
+    assert_eq!(show["config"]["base"], "main");
+}
+
+#[test]
+fn project_set_port_saves_the_allowed_ports() {
+    let env = Env::with_repos(&[]);
+    env.octok(&[
+        "project",
+        "set",
+        "--port",
+        "backend=9005,9100-9110",
+        "--port",
+        "frontend",
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains(
+        "port `backend` of deeptree: 9005,9100-9110",
+    ))
+    .stdout(predicate::str::contains("port `frontend` of deeptree: any"));
+    let show = env.json(&["project", "show", "--json"]);
+    assert_eq!(
+        show["config"]["ports"],
+        serde_json::json!({"backend": "9005,9100-9110", "frontend": "any"})
+    );
+
+    let set = env.json(&["project", "set", "--no-port", "frontend", "--json"]);
+    assert_eq!(
+        set["ports"],
+        serde_json::json!({"backend": "9005,9100-9110"})
+    );
+}
+
+#[test]
+fn project_set_port_refuses_an_invalid_list() {
+    let env = Env::with_repos(&[]);
+    let (code, document) = env.document(&["project", "set", "--port", "api=9010-9005", "--json"]);
+    assert_eq!(code, Some(2));
+    assert_eq!(document["error"]["code"], "invalid_ports");
+    assert!(
+        env.json(&["project", "show", "--json"])["config"]
+            .get("ports")
+            .is_none()
+    );
+}
+
+#[test]
+fn repo_show_prints_the_repo_and_its_workspace_settings() {
+    let env = Env::with_repos(&["api"]);
+    env.octok(&[
+        "repo",
+        "set",
+        "api",
+        "--alias",
+        "backend",
+        "--env",
+        "PORT=9005",
+    ])
+    .assert()
+    .success();
+    env.octok(&[
+        "repo",
+        "set",
+        "backend",
+        "--env",
+        "PORT=9006",
+        "--branch",
+        "feat/cart",
+    ])
+    .assert()
+    .success();
+    let show = env.json(&["repo", "show", "backend", "--json"]);
+    assert_eq!(show["schema"], 1);
+    assert_eq!(show["project"], "deeptree");
+    assert_eq!(show["key"], "api");
+    assert_eq!(show["config"]["alias"], "backend");
+    assert_eq!(show["config"]["env"]["PORT"], "9005");
+    assert_eq!(show["workspaces"]["feat-cart"]["env"]["PORT"], "9006");
+
+    let text = env.stdout(&["repo", "show", "backend"]);
+    assert!(text.contains("key: api"), "{text}");
+    assert!(text.contains("PORT: \"9005\""), "{text}");
+    assert!(text.contains("feat-cart:"), "{text}");
+    assert!(text.contains("PORT: \"9006\""), "{text}");
+}
+
+#[test]
+fn repo_show_without_workspace_settings_leaves_them_out() {
+    let env = Env::with_repos(&["api"]);
+    let show = env.json(&["repo", "show", "api", "--json"]);
+    assert!(show.get("workspaces").is_none(), "{show}");
+    assert!(!env.stdout(&["repo", "show", "api"]).contains("workspaces"));
+}
+
+#[test]
+fn repo_show_of_an_unknown_repo_fails_like_repo_set() {
+    let env = Env::with_repos(&["api"]);
+    let set = env
+        .octok(&["repo", "set", "nope", "--run", "x"])
+        .output()
+        .unwrap();
+    let show = env.octok(&["repo", "show", "nope"]).output().unwrap();
+    assert!(!show.status.success());
+    assert_eq!(show.status.code(), set.status.code());
+    assert_eq!(show.stderr, set.stderr);
+}
+
+#[test]
 fn repo_ls_text_aligns_columns_and_shows_effective_base() {
     let env = Env::new();
     env.octok(&["project", "init", "deeptree", "--base", "develop"])
@@ -5941,6 +6086,7 @@ fn project_commands_print_the_resulting_project_as_json() {
             "project": "deeptree",
             "base": base,
             "location": "local",
+            "ports": {},
             "file": file,
         })
     };
@@ -6462,6 +6608,7 @@ fn up_json_prints_one_event_per_line() {
                 "project": "deeptree",
                 "workspace": "feat-login",
                 "repos": ["frontend"],
+                "ports": {},
             }),
             serde_json::json!({
                 "schema": 1,
@@ -6565,4 +6712,240 @@ fn a_reader_that_goes_away_ends_octok_quietly() {
         Some(13),
         "ended by SIGPIPE, as any command whose reader went away: {stderr}"
     );
+}
+
+/// A port nothing listens on now.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// The workspace `feat-login` with the repos `api` and `web`, where `api` listens on
+/// `{{ports.api}}` and `web` reads it, and `api` may take `allowed`.
+fn with_a_port(allowed: &str, api_run: &str) -> Env {
+    let env = Env::with_repos(&["api", "web"]);
+    let port = format!("api={allowed}");
+    env.octok(&["project", "set", "--port", &port])
+        .assert()
+        .success();
+    env.octok(&[
+        "repo",
+        "set",
+        "api",
+        "--run",
+        api_run,
+        "--env",
+        "PORT={{ports.api}}",
+    ])
+    .assert()
+    .success();
+    env.octok(&[
+        "repo",
+        "set",
+        "web",
+        "--run",
+        "echo \"url $API_URL\"",
+        "--env",
+        "API_URL=http://127.0.0.1:{{ ports.api }}",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env
+}
+
+#[test]
+fn up_gives_the_same_port_to_every_repo_that_reads_it() {
+    let port = free_port();
+    let env = with_a_port(&port.to_string(), "echo \"port $PORT\"");
+    let output = env
+        .octok(&["up", "--branch", "feat/login"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains(&format!("ports: api={port}\n")), "{stderr}");
+    assert!(stdout.contains(&format!("api | port {port}\n")), "{stdout}");
+    assert!(
+        stdout.contains(&format!("web | url http://127.0.0.1:{port}\n")),
+        "{stdout}"
+    );
+
+    let output = env
+        .octok(&["up", "--branch", "feat/login", "--json"])
+        .output()
+        .unwrap();
+    let started: serde_json::Value = serde_json::from_str(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(started["ports"], serde_json::json!({"api": port}));
+}
+
+#[test]
+fn up_skips_a_port_in_use() {
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_port = busy.local_addr().unwrap().port();
+    let port = free_port();
+    let env = with_a_port(&format!("{busy_port},{port}"), "echo \"port $PORT\"");
+    let stdout = env.stdout(&["up", "api", "--branch", "feat/login"]);
+    assert!(stdout.contains(&format!("port {port}\n")), "{stdout}");
+}
+
+#[test]
+fn up_fails_when_no_allowed_port_is_free() {
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_port = busy.local_addr().unwrap().port();
+    let env = with_a_port(&busy_port.to_string(), "echo \"port $PORT\"");
+    let (code, document) = env.document(&["up", "--branch", "feat/login", "--json"]);
+    assert_eq!(code, Some(5));
+    assert_eq!(document["error"]["code"], "no_free_port");
+    assert_eq!(document["error"]["name"], "api");
+}
+
+#[test]
+fn ups_at_once_get_different_ports_and_keep_them() {
+    let (first, second) = (free_port(), free_port());
+    let env = with_a_port(
+        &format!("{first},{second}"),
+        "echo \"port $PORT\"; exec sleep 60",
+    );
+    env.octok(&["branch", "feat/cart"]).assert().success();
+
+    let mut login = Up::start_with(&env, &["up", "api", "--branch", "feat/login"]);
+    login.wait_for_line(&format!("api | port {first}"));
+    let mut cart = Up::start_with(&env, &["up", "api", "--branch", "feat/cart"]);
+    cart.wait_for_line(&format!("api | port {second}"));
+    login.signal("-INT");
+    cart.signal("-INT");
+    assert_eq!(login.finish().0, Some(130));
+    assert_eq!(cart.finish().0, Some(130));
+
+    let mut cart = Up::start_with(&env, &["up", "api", "--branch", "feat/cart"]);
+    cart.wait_for_line(&format!("api | port {second}"));
+    cart.signal("-INT");
+    assert_eq!(cart.finish().0, Some(130));
+}
+
+#[test]
+fn up_skips_a_port_in_use_on_the_machine_of_the_repo() {
+    // The other machine of the tests is this one, reached through the fake `ssh`.
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_port = busy.local_addr().unwrap().port();
+    let port = free_port();
+    let env = Env::with_repos(&[]);
+    env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
+        .assert()
+        .success();
+    let allowed = format!("api={busy_port},{port}");
+    env.octok(&["project", "set", "--port", &allowed])
+        .assert()
+        .success();
+    env.octok(&[
+        "repo",
+        "set",
+        "backend",
+        "--run",
+        "echo \"port $PORT\"",
+        "--env",
+        "PORT={{ports.api}}",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    let stdout = env.stdout(&["up", "--branch", "feat/login"]);
+    assert!(
+        stdout.contains(&format!("backend | port {port}\n")),
+        "{stdout}"
+    );
+    let ssh_log = fs::read_to_string(env.machine_file("ssh.log")).unwrap();
+    assert!(
+        ssh_log.contains("netstat") || ssh_log.contains("/proc/net/tcp"),
+        "{ssh_log}"
+    );
+}
+
+#[test]
+fn status_services_lists_the_live_runs_of_every_project() {
+    let port = free_port();
+    let env = with_a_port(&port.to_string(), "echo \"port $PORT\"; exec sleep 60");
+    env.octok(&["project", "init", "side", "--base", "main"])
+        .assert()
+        .success();
+    env.octok(&["repo", "add", &env.remote("tool")])
+        .assert()
+        .success();
+    env.octok(&["repo", "set", "tool", "--run", "echo ready; exec sleep 60"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/x"]).assert().success();
+    let mut login = Up::start_with(
+        &env,
+        &["up", "api", "-p", "deeptree", "--branch", "feat/login"],
+    );
+    login.wait_for_line(&format!("api | port {port}"));
+    let mut side = Up::start_with(&env, &["up", "--branch", "feat/x"]);
+    side.wait_for_line("tool | ready");
+
+    let text = env.stdout(&["status", "--services"]);
+    assert!(
+        text.contains(&format!("deeptree  feat-login  ports: api={port}\n")),
+        "{text}"
+    );
+    assert!(text.contains("  api  local  running\n"), "{text}");
+    assert!(text.contains("side  feat-x\n"), "{text}");
+    assert!(text.contains("  tool  local  running\n"), "{text}");
+
+    let services = env.json(&["status", "--services", "--json"]);
+    let runs = services["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "{services}");
+    assert_eq!(runs[0]["project"], "deeptree");
+    assert_eq!(runs[0]["ports"], serde_json::json!({"api": port}));
+    assert_eq!(runs[0]["state"], "running");
+    assert_eq!(runs[1]["project"], "side");
+
+    login.signal("-INT");
+    side.signal("-INT");
+    login.finish();
+    side.finish();
+    assert_eq!(
+        env.json(&["status", "--services", "--json"])["runs"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn status_services_needs_no_project() {
+    let env = Env::new();
+    env.octok(&["status", "--services"])
+        .assert()
+        .success()
+        .stdout("no `octok up` is running\n");
+}
+
+#[test]
+fn up_of_another_repo_of_a_running_workspace_gets_its_ports() {
+    let (first, second) = (free_port(), free_port());
+    let env = with_a_port(
+        &format!("{first},{second}"),
+        "echo \"port $PORT\"; exec sleep 60",
+    );
+    let mut api = Up::start_with(&env, &["up", "api", "--branch", "feat/login"]);
+    api.wait_for_line(&format!("api | port {first}"));
+
+    let stdout = env.stdout(&["up", "web", "--branch", "feat/login"]);
+    assert!(
+        stdout.contains(&format!("url http://127.0.0.1:{first}\n")),
+        "{stdout}"
+    );
+    api.signal("-INT");
+    assert_eq!(api.finish().0, Some(130));
 }

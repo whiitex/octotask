@@ -25,6 +25,14 @@ pub enum Error {
         name: String,
         reason: &'static str,
     },
+    #[error("no free port for `{name}` in {allowed} on {}", .machines.join(", "))]
+    NoFreePort {
+        name: String,
+        allowed: String,
+        machines: Vec<String>,
+    },
+    #[error("invalid ports `{name}`: {reason}")]
+    InvalidPorts { name: String, reason: &'static str },
     #[error("invalid log path `{path}` of repo `{repo}`: {reason}")]
     InvalidLogPath {
         repo: String,
@@ -233,6 +241,7 @@ impl Error {
             Self::InvalidName { .. }
             | Self::InvalidLocation { .. }
             | Self::InvalidEnv { .. }
+            | Self::InvalidPorts { .. }
             | Self::InvalidLogPath { .. }
             | Self::EnvCycle(_)
             | Self::InvalidUrl(_)
@@ -269,7 +278,8 @@ impl Error {
             | Self::WorkspaceOfAnotherBranch { .. }
             | Self::ReviewsOtherBranches { .. }
             | Self::WorkspaceExists { .. }
-            | Self::StaleDevChanges { .. } => ErrorKind::Conflict,
+            | Self::StaleDevChanges { .. }
+            | Self::NoFreePort { .. } => ErrorKind::Conflict,
             Self::ToolNotFound(_) | Self::Spawn { .. } | Self::Ssh { .. } => ErrorKind::Unreachable,
             Self::Cancelled => ErrorKind::Interrupted,
             Self::UnsupportedVersion { .. }
@@ -304,6 +314,17 @@ impl Error {
                 "invalid_env",
                 json!({"repo": repo, "name": name, "reason": reason}),
             ),
+            Self::NoFreePort {
+                name,
+                allowed,
+                machines,
+            } => (
+                "no_free_port",
+                json!({"name": name, "allowed": allowed, "machines": machines}),
+            ),
+            Self::InvalidPorts { name, reason } => {
+                ("invalid_ports", json!({"name": name, "reason": reason}))
+            }
             Self::InvalidLogPath { repo, path, reason } => (
                 "invalid_log_path",
                 json!({"repo": repo, "path": path, "reason": reason}),

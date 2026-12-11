@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::env::check_env;
 use super::location::Location;
+use super::ports::Allowed;
 use crate::utils::CONFIG_VERSION;
 use crate::{Error, Result};
 
@@ -20,6 +21,9 @@ pub struct Project {
     /// Where the repos live unless they say otherwise. `None` is this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
+    /// The ports `octok up` chooses, by name: what each one allows, as `Allowed` reads it.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub ports: IndexMap<String, String>,
     #[serde(default)]
     pub repos: IndexMap<String, Repo>,
     /// Settings of the workspaces that have any, by workspace name.
@@ -113,6 +117,7 @@ impl Project {
             name: name.to_string(),
             base: base.to_string(),
             location: None,
+            ports: IndexMap::new(),
             repos: IndexMap::new(),
             workspaces: IndexMap::new(),
         })
@@ -194,6 +199,22 @@ impl Project {
         let repo = self.repo_mut(key)?;
         validated_url_path(url)?;
         repo.url = url.trim().to_string();
+        Ok(())
+    }
+
+    /// Sets the ports allowed for `name`. `None` removes the name.
+    pub fn set_port(&mut self, name: &str, allowed: Option<&str>) -> Result<()> {
+        validate_ident("port name", name)?;
+        match allowed {
+            Some(allowed) => {
+                validate_ports(name, allowed)?;
+                self.ports
+                    .insert(name.to_string(), allowed.trim().to_string());
+            }
+            None => {
+                self.ports.shift_remove(name);
+            }
+        }
         Ok(())
     }
 
@@ -528,6 +549,10 @@ impl Project {
         if let Some(location) = &self.location {
             location.validate()?;
         }
+        for (name, allowed) in &self.ports {
+            validate_ident("port name", name)?;
+            validate_ports(name, allowed)?;
+        }
         for (name, settings) in &self.workspaces {
             validate_workspace_name(name)?;
             if let Some(location) = &settings.location {
@@ -659,6 +684,15 @@ fn repo_name_from_path(path: &str) -> &str {
 }
 
 /// Names used as file and directory names: project names and repo keys.
+fn validate_ports(name: &str, allowed: &str) -> Result<()> {
+    Allowed::parse(allowed)
+        .map(drop)
+        .map_err(|reason| Error::InvalidPorts {
+            name: name.to_string(),
+            reason,
+        })
+}
+
 pub(crate) fn validate_ident(kind: &'static str, value: &str) -> Result<()> {
     let fail = |reason| {
         Err(Error::InvalidName {

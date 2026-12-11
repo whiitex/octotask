@@ -7,7 +7,9 @@ How to create, list, select, change and delete the projects of `octok`, the grou
 1. Create a project with `octok project init <name>`: it becomes the default.
 2. Register its repositories with [`octok repo add <url>`](repo.md).
 3. Switch the default with `octok project use <name>`, or name another project for one command with `-p <name>`.
-4. Delete it with `octok project rm <name>`, after [`octok rm <branch>`](workspaces.md) of its workspaces.
+4. Declare the ports [`octok up`](up.md#rules) chooses with `octok project set --port <name>=<ports>`, once.
+5. See the saved settings with `octok project show`.
+6. Delete it with `octok project rm <name>`, after [`octok rm <branch>`](workspaces.md) of its workspaces.
 
 ## Options
 
@@ -18,6 +20,8 @@ How to create, list, select, change and delete the projects of `octok`, the grou
 | `octok project use <name>` | Makes `<name>` the default. |
 | `octok project set --base <branch>` | Changes the base branch. |
 | `octok project set --location <location>` | Moves the repositories to that [machine](locations.md). `--no-location` brings them back here. |
+| `octok project set --port <name>=<ports>` | Saves the ports that `octok up` may choose for `<name>`: ports and `a-b` ranges joined by `,`. `--port <name>` alone allows any port. `--no-port <name>` removes the name. Both can be repeated. |
+| `octok project show` | Prints the settings of the project as YAML: `file`, then `config`, the content of the file. |
 | `octok project rm <name> [--force]` | Deletes the project. `--force` deletes its workspaces too. |
 | `-p <project>`, `--project <project>` | Acts on another project for one command. It goes before or after the command, as `--json` does. |
 
@@ -34,6 +38,11 @@ How to create, list, select, change and delete the projects of `octok`, the grou
 - **Default project:** the one made default last.
   Every command acts on it or on `-p`, except `octok project init`, `ls`, `use`, `rm` and `octok docs`, which ignore `-p`.
   [`octok pull`](sync.md), [`octok up`](up.md) and [`octok dev save`](dev.md) without a branch act on the workspace of the current folder, whatever `-p` says.
+- **`show`** prints the settings as they are saved, run commands and env values included, which may hold secrets.
+  `--json` prints the same as one document.
+- **`set --port`:** a name follows the rules of names above, and `octok up` reads it as `{{ ports.<name> }}` (see [Running](up.md#rules)).
+  A port is from 1 to 65535, and a range does not end before it starts: ``error: invalid ports `api`: has a range that ends before it starts``.
+  `octok project set` prints one line per name, as ``port `backend` of shop: 9005,9100-9110``.
 - **`set`** needs one option at least; with `--base` and `--location` the base changes first, and stays if the location is refused.
 - **`set --base`** leaves alone the repositories with their own base.
   It warns on stderr about fetched repositories whose remote lacked their base at the last fetch, without contacting the remotes, and changes it anyway.
@@ -49,7 +58,7 @@ How to create, list, select, change and delete the projects of `octok`, the grou
 
 | Exit code | When |
 |---|---|
-| 2 | An invalid name or base branch, or no `-p` and no default project. |
+| 2 | An invalid name, base branch or list of ports, or no `-p` and no default project. |
 | 3 | No such project, for `-p` or `use`: ``error: project `nope` not found``. |
 | 5 | `init` of an existing name, or `set --location` or `rm` while the project has workspaces. |
 | 6 | `set --location` could not clone a repository. |
@@ -158,6 +167,35 @@ $ octok project set --no-location
 repos of `shop` now live at local
 shop-frontend  fetched
 shop-backend   fetched
+```
+
+## Example: declare the ports
+
+`octok up` then chooses a free port for each name, as [Running](up.md#example-a-port-chosen-by-octok) shows:
+
+```console
+$ octok project set --port backend=9005,9100-9110 --port frontend
+port `backend` of shop: 9005,9100-9110
+port `frontend` of shop: any
+$ octok project set --port api=9010-9005
+error: invalid ports `api`: has a range that ends before it starts
+$ octok project show
+file: /Users/you/.octotask/projects/shop.yaml
+config:
+  version: 1
+  name: shop
+  base: staging
+  ports:
+    backend: 9005,9100-9110
+    frontend: any
+  repos:
+    shop-frontend:
+      url: git@github.com:acme/shop-frontend.git
+    shop-backend:
+      url: git@github.com:acme/shop-backend.git
+$ octok project set --no-port backend --no-port frontend
+removed port `backend` from shop
+removed port `frontend` from shop
 ```
 
 ## Example: delete a project

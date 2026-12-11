@@ -66,6 +66,7 @@ The same with and without `--json`.
 | `invalid_name` | 2 | `kind`, `value`, `reason` |
 | `invalid_location` | 2 | `value`, `reason` |
 | `invalid_env` | 2 | `repo`, `name`, `reason` |
+| `invalid_ports` | 2 | `name`, `reason` |
 | `invalid_log_path` | 2 | `repo`, `path`, `reason` |
 | `env_cycle` | 2 | `chain` |
 | `invalid_url` | 2 | `url` |
@@ -89,6 +90,7 @@ The same with and without `--json`.
 | `no_runs` | 3 | `workspace`, `repo` |
 | `run_not_found` | 3 | `workspace`, `run`, `repo` |
 | `undefined_variable` | 3 | `repo`, `name`, `variable` |
+| `no_free_port` | 5 | `name`, `allowed`, `machines` |
 | `dev_file_not_found` | 3 | `file` |
 | `topic_not_found` | 3 | `topic` |
 | `workspace_has_work` | 4 | `workspace`, `reasons` |
@@ -192,10 +194,11 @@ The same with and without `--json`.
 ### `octok project init`, `octok project set`
 
 ```json
-{"schema":1,"project":"shop","base":"staging","location":"local","file":"/Users/you/.octotask/projects/shop.yaml"}
+{"schema":1,"project":"shop","base":"staging","location":"local","ports":{"backend":"9005,9100-9110"},"file":"/Users/you/.octotask/projects/shop.yaml"}
 ```
 
 - `file` holds the settings of the project.
+- `ports` are the [ports](../commands/up.md#rules) `octok up` chooses, by name, `{}` when there are none.
 - `octok project init` also makes the project the default one.
 - `octok project set --base <branch>` warns on stderr when the remote of a repository lacks that branch.
 - `octok project set --location <location>` and `octok project set --no-location` add `repos`: the repositories cloned again where the project now lives, as in [`octok fetch`](#octok-fetch-octok-pull-octok-open), and exit with 6 when one failed.
@@ -226,6 +229,22 @@ The same with and without `--json`.
 - `octok repo set --branch <branch>` adds `workspace`, the workspace whose settings changed.
 - The run and setup commands are not in the document, so a change to them does not show.
 
+### `octok project show`
+
+```json
+{"schema":1,"file":"/Users/you/.octotask/projects/shop.yaml","config":{"version":1,"name":"shop","base":"staging","ports":{"backend":"9005,9100-9110"},"repos":{"shop-backend":{"alias":"backend","url":"git@github.com:acme/shop-backend.git","run":"uv run main.py","env":{"PORT":"{{ ports.backend }}"}}}}}
+```
+
+`config` is the project file as it is saved, with the fields of [the project file](../reference/configuration.md#the-project-file): a field with no value is left out.
+
+### `octok repo show`
+
+```json
+{"schema":1,"project":"shop","key":"shop-backend","config":{"alias":"backend","url":"git@github.com:acme/shop-backend.git","run":"uv run main.py","env":{"PORT":"9005"}},"workspaces":{"feat-cart":{"env":{"PORT":"9006"}}}}
+```
+
+`config` is the repository as the project file saves it, and `workspaces` its settings in each workspace that has any, left out when none has.
+
 ### `octok repo ls`
 
 ```json
@@ -247,7 +266,7 @@ One document per line, until every repository has ended.
 `--json` never opens a pane: every line of a repository is an `output` document.
 
 ```json
-{"schema":1,"event":"started","project":"shop","workspace":"feat-login","repos":["shop-frontend","shop-backend"],"logs":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
+{"schema":1,"event":"started","project":"shop","workspace":"feat-login","repos":["shop-frontend","shop-backend"],"ports":{"backend":9100},"logs":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
 {"schema":1,"event":"output","repo":"shop-backend","line":"$ uv run main.py"}
 {"schema":1,"event":"output","repo":"shop-backend","line":"Uvicorn running on http://0.0.0.0:9005"}
 {"schema":1,"event":"exited","repo":"shop-backend","code":0,"signal":null,"outcome":"succeeded"}
@@ -255,7 +274,7 @@ One document per line, until every repository has ended.
 
 | `event` | Meaning |
 |---|---|
-| `started` | The first line. `repos` are the keys of the repositories that were started, and `logs` is the [run folder](../commands/logs.md). |
+| `started` | The first line. `repos` are the keys of the repositories that were started, `logs` is the [run folder](../commands/logs.md), and `ports` the [ports](../commands/up.md#rules) chosen, by name. |
 | `output` | One line that the repository printed, on stdout or stderr, without its colors. A `line` that starts with `$ ` is a command that `octok` runs. |
 | `exited` | The commands of the repository ended. |
 | `warning` | A write to the run folder, or a copy of the log files of a repository, failed: `message` says what. The commands go on. |
@@ -265,6 +284,14 @@ One document per line, until every repository has ended.
 - **`outcome`** of `exited` is `succeeded` (status 0), `failed` (another status), `stopped` (ended after a stop) or `killed` (still running 10 seconds after a stop).
 - **A failed setup** ends its repository: `exited` has its code, and the run command does not start.
 - **A failure before anything starts** prints one failure document instead.
+
+### `octok status --services`
+
+```json
+{"schema":1,"runs":[{"run":"20261211-101500","project":"shop","workspace":"feat-cart","started":"2026-12-11T10:15:00+01:00","stopped":null,"ended":null,"ports":{"backend":9100},"repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":[],"ended":null,"outcome":null,"code":null,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500/repos/shop-backend/terminal.log","files":null}],"state":"running","path":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500"}]}
+```
+
+`runs` lists every `octok up` running now, of every project, each one as the document of [`octok logs`](#octok-logs); `[]` when none runs.
 
 ### `octok logs`
 
@@ -281,6 +308,7 @@ One document, the summary of the run: it names the logs and never holds them.
 | `stopped` | When a stop was asked, or `null`. |
 | `state` | `running` while `octok up` runs, `ended`, or `interrupted` when `octok up` was killed before the end, or could not write the end. |
 | `path` | The run folder. |
+| `ports` | The [ports](../commands/up.md#rules) chosen for the run, by name; left out when it chose none. |
 | `repos` | The repositories the run started; with `<repo>`, that one only. |
 | `repos[].location` | Where the repository ran, as [`location`](#names-used-in-every-document). |
 | `repos[].branch` | The branch at the start, `null` on a detached HEAD. |

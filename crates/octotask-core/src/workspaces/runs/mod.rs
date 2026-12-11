@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::str::Chars;
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
-pub use reader::{Run, RunState, find_run};
+pub(crate) use reader::last_ports;
+pub use reader::{Run, RunState, find_run, live_runs};
 pub(crate) use writer::{RepoStart, RunLog};
 
 const SIGKILL: i32 = 9;
@@ -83,6 +85,9 @@ pub struct RunSummary {
     pub started: String,
     pub stopped: Option<String>,
     pub ended: Option<String>,
+    /// The ports chosen for the run, by name.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub ports: IndexMap<String, u16>,
     pub repos: Vec<RepoRun>,
 }
 

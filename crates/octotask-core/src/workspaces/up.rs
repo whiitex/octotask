@@ -10,7 +10,10 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
+use indexmap::IndexMap;
+
 use super::log_files::LogFiles;
+use super::ports::choose_ports;
 use super::runs::{Outcome, RepoStart, RunLog, plain_text};
 use super::workspace::{Member, chosen_keys, members_of_existing, only_chosen};
 use crate::adapters::{Commands, Lifeline, Supervised, require_rsync, supervise};
@@ -123,9 +126,20 @@ pub fn start_workspace(
     workspace: &str,
     repos: &[&str],
 ) -> Result<Running> {
-    let to_run = repos_to_run(home, project, workspace, repos)?;
+    let mut to_run = repos_to_run(home, project, workspace, repos)?;
+    let readers: Vec<_> = to_run
+        .iter()
+        .map(|(member, _)| (member.key, &member.location))
+        .collect();
+    let chosen = choose_ports(home, project, workspace, &readers)?;
+    for (member, commands) in &mut to_run {
+        commands.env = project.resolved_env(member.key, workspace, &chosen.ports)?;
+    }
     let log_files = start_log_files(&to_run)?;
-    let log = RunLog::create(home, &project.name, workspace, &repo_starts(&to_run)?)?;
+    let starts = repo_starts(&to_run)?;
+    let log = RunLog::create(home, &project.name, workspace, &starts, &chosen.ports)?;
+    // The run folder now says which ports are taken.
+    drop(chosen);
     let (sender, messages) = mpsc::channel();
     let mut services = Vec::new();
     for ((member, commands), log_files) in to_run.iter().zip(log_files) {
@@ -157,6 +171,11 @@ impl Running {
 
     pub fn stopper(&self) -> Stopper {
         Stopper(self.sender.clone())
+    }
+
+    /// The ports chosen for this run, by name.
+    pub fn ports(&self) -> &IndexMap<String, u16> {
+        self.log.ports()
     }
 
     /// Folder of this run's logs.
@@ -262,7 +281,8 @@ impl Stopper {
     }
 }
 
-/// The repos to start with their commands, once it is sure that each one has a checkout.
+/// The repos to start with their commands, env not resolved yet, once it is sure that each
+/// one has a checkout.
 fn repos_to_run<'a>(
     home: &Home,
     project: &'a Project,
@@ -283,7 +303,7 @@ fn repos_to_run<'a>(
         };
         member.require_worktree(workspace)?;
         let setup = member.repo.setup.as_deref();
-        let env = project.resolved_env(member.key, workspace)?;
+        let env = Vec::new();
         to_run.push((member, Commands { run, setup, env }));
     }
     if to_run.is_empty() {

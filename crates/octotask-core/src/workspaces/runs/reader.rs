@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use indexmap::IndexMap;
 use serde::Serialize;
 
 use super::{RunDir, RunSummary, SUMMARY_FILE, files_path, is_live, list_runs, terminal_path};
@@ -68,6 +69,62 @@ pub fn find_run(
         Some(id) => run_by_id(runs, workspace, id, repo),
         None => last_run(home, project, runs, workspace, repo),
     }
+}
+
+/// The runs that an `octok up` holds now, of every project and workspace.
+pub fn live_runs(home: &Home) -> Result<Vec<Run>> {
+    let mut live = Vec::new();
+    for project in sub_dirs(&home.logs_root())? {
+        for workspace in sub_dirs(&project)? {
+            for run in list_runs(&workspace)? {
+                if is_live(&run.path)?
+                    && let Some(summary) = read_summary(&run.path)?
+                {
+                    live.push(Run::with_state(run.path, summary));
+                }
+            }
+        }
+    }
+    Ok(live)
+}
+
+/// The port chosen for each name by the last run of the workspace that chose one.
+pub(crate) fn last_ports(
+    home: &Home,
+    project: &str,
+    workspace: &str,
+) -> Result<IndexMap<String, u16>> {
+    let mut ports = IndexMap::new();
+    for run in list_runs(&home.workspace_logs_dir(project, workspace))? {
+        for (name, port) in read_summary(&run.path)?
+            .map(|s| s.ports)
+            .unwrap_or_default()
+        {
+            ports.entry(name).or_insert(port);
+        }
+    }
+    Ok(ports)
+}
+
+/// The folders in `dir`, none when it does not exist.
+fn sub_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
+    let io_error = |source| Error::Io {
+        path: dir.to_path_buf(),
+        source,
+    };
+    let entries = match fs::read_dir(dir) {
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries.map_err(io_error)?,
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(io_error)?;
+        if entry.file_type().map_err(io_error)?.is_dir() {
+            dirs.push(entry.path());
+        }
+    }
+    dirs.sort();
+    Ok(dirs)
 }
 
 impl RunSummary {

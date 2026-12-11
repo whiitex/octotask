@@ -94,7 +94,7 @@ $ octok status --json || echo "exit $?"
 {"schema":1,"error":{"code":"no_default_project","message":"no project given and no default project set (use `octok project use <name>`)"}}
 exit 2
 $ octok project init shop --json
-{"schema":1,"project":"shop","base":"staging","location":"local","file":"/Users/you/.octotask/projects/shop.yaml"}
+{"schema":1,"project":"shop","base":"staging","location":"local","ports":{},"file":"/Users/you/.octotask/projects/shop.yaml"}
 $ octok repo add git@github.com:acme/shop-frontend.git --alias frontend --json
 {"schema":1,"project":"shop","repo":{"key":"shop-frontend","alias":"frontend","url":"git@github.com:acme/shop-frontend.git","base":"staging","location":"local","logs":[]}}
 $ octok repo add git@github.com:acme/shop-backend.git --alias backend --json

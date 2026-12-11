@@ -5,8 +5,9 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 ## How to use it
 
 1. Give each repository a **run command**, and a **setup command** if a checkout needs one before its first run: `octok repo set <repo> --run 'npm run dev' --setup 'npm ci'`.
-2. Write the values the repositories share, such as a port, once as **env values**: `octok repo set backend --env PORT=9005`.
+2. Write the values the repositories share once as **env values**: `octok repo set backend --env PORT=9005`.
    Another repository reads them with a template: `--env 'API_URL=http://localhost:{{ repos.backend.env.PORT }}'`.
+   For a port that two workspaces running at once would share, declare it once with [`octok project set --port backend=9005,9100-9110`](project.md) and read it as `{{ ports.backend }}`: `octok up` chooses a free one.
 3. Give one workspace its own command or value with `--branch <branch>`, for example a different port.
 4. Start the workspace with `octok up`, from any folder inside it, or with `octok up --branch <branch>` from anywhere.
    In WezTerm and Ghostty each repository opens in a pane of its own, on the right.
@@ -32,7 +33,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
   `octok` prints a command only in the `$` line before running it, and never prints env values.
 - **Env values:** a name is letters, digits and `_`, not starting with a digit; a value is any text on one line.
   Templates work only in env values; in commands, read the variable as the shell does, as in `$PORT`.
-- **Templates:** `{{ repos.<repo>.env.<name> }}`, `{{ project.name }}`, `{{ workspace.name }}` and `{{ workspace.slug }}`, the name in lowercase with every other character replaced by `-` (`feat/Cart.v2` gives `feat-cart-v2`).
+- **Templates:** `{{ repos.<repo>.env.<name> }}`, `{{ ports.<name> }}`, `{{ project.name }}`, `{{ workspace.name }}` and `{{ workspace.slug }}`, the name in lowercase with every other character replaced by `-` (`feat/Cart.v2` gives `feat-cart-v2`).
   An unknown variable is refused by `octok repo set`, and a value not defined in the workspace or read in a loop by `octok up`.
 - **Nothing starts unless all can:** a named repository without a run command, a missing checkout or an undefined value stops `octok up` before anything starts.
 - **Setup** runs before the run command until it succeeds once in a checkout, and again when its text changes.
@@ -56,8 +57,15 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 - **Ending:** a command that ends does not stop the others, and `octok up` returns when all have ended.
   `Ctrl-C`, `SIGTERM` or `SIGHUP` send `SIGTERM` to every command and what it started, then `SIGKILL` after 10 seconds.
   No process is left behind, also on [another machine](locations.md), where a command stops by itself 30 seconds after losing `octok`.
-- **Ports:** `octok` does not choose or forward ports.
-  Two workspaces running the same repository at once need different values, set with `--branch`.
+- **Ports:** a name declared with [`octok project set --port`](project.md) gets one port per run, the same in every value that reads `{{ ports.<name> }}`.
+  `octok up` chooses only the names that the started repositories read, also through the values of other repositories.
+  A running `octok up` of the same workspace shares its ports, so `octok up frontend` beside `octok up backend` calls the port the backend got.
+  Any other port is free on the machine of every repository that reads it, and no other running `octok up` holds it, also before its service listens.
+  It tries the port of the last run of the workspace first, then the allowed ports in order; `any` picks at random between 10000 and 32767.
+  The line ``ports: backend=9100 frontend=23411`` follows `logs:` on stderr, and [`octok status --services`](status.md) lists the ports of every run.
+  With no free port, nothing starts: ``error: no free port for `backend` in 9005,9100-9110 on local, api-dev-1``.
+  The listening ports are read from `/proc/net/tcp` on Linux and with `netstat -an` elsewhere; `octok` does not forward ports.
+- **Fixed ports:** without `--port`, two workspaces running the same repository at once need different values, set with `--branch`.
 
 | Exit code | When |
 |---|---|
@@ -65,6 +73,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 | 1 | A repository ended with another status, or a setup failed. |
 | 2 | Not inside a workspace and no `--branch`. |
 | 3 | Refused before the start: unknown repository or workspace, no run command, undefined value. |
+| 5 | Refused before the start: no allowed port is free. |
 | 7 | Refused before the start: `rsync` is not installed while a repository has log paths, or another machine cannot be reached. |
 | 130 | Stopped with `Ctrl-C`, `SIGTERM` or `SIGHUP`. |
 
@@ -117,6 +126,23 @@ updated `shop-frontend (frontend)` in shop
 $ octok repo set frontend --env 'API={{ repo.backend.env.PORT }}'
 error: invalid env `API` of repo `shop-frontend`: uses an unknown variable
 ```
+
+## Example: a port chosen by octok
+
+The backend listens on the port that the frontend calls, in every workspace:
+
+```text
+$ octok project set --port backend=9005,9100-9110
+$ octok repo set backend --env 'PORT={{ ports.backend }}'
+$ octok repo set frontend --env 'VITE_API_URL=http://127.0.0.1:{{ ports.backend }}'
+$ octok up --branch feat/cart
+logs: /Users/you/.octotask/logs/shop/feat-cart/20261211-101500
+ports: backend=9100
+backend  | Uvicorn running on http://0.0.0.0:9100
+frontend | Local: http://localhost:3000/
+```
+
+`feat-login` was running on 9005, so `feat-cart` got 9100, and keeps it at its next run while it is free.
 
 ## Example: a run
 
