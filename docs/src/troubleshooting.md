@@ -162,6 +162,8 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 | ``no repo of workspace `feat-login` has a `run` command ...`` | `nothing_to_run`, 3 | Set one with `octok repo set <repo> --run <command>`. |
 | ``repo `shop-backend` has no `run` command ...`` | `no_run_command`, 3 | Set one for the repository you named. |
 | ``env `API` of repo `shop-frontend` uses `{{ repos.backend.env.PORT }}`, which is not defined`` | `undefined_variable`, 3 | Set it with `octok repo set backend --env PORT=<value>`, or with `--branch` for this workspace only. |
+| ``no free port for `backend` in 9005,9100-9110 on local, api-dev-1`` | `no_free_port`, 5 | Stop another `octok up` that holds one, found with `octok status --services`, or allow more ports with `octok project set --port`. |
+| ``invalid ports `<name>`: <reason>`` | `invalid_ports`, 2 | Give `any`, or ports from 1 to 65535 and `a-b` ranges joined by `,`. |
 | ``env values refer to each other in a loop: shop-backend.A -> shop-backend.B -> ...`` | `env_cycle`, 2 | Change one value of the chain so that it no longer reads the next. |
 | ``invalid env `<name>` of repo `<repo>`: <reason>`` | `invalid_env`, 2 | Follow the [rules](commands/up.md#rules) of names, values and templates. |
 | ``invalid log path `<path>` of repo `<repo>`: <reason>`` | `invalid_log_path`, 2 | Give a path inside the checkout, as the [allowed values](reference/configuration.md#allowed-values) say, or fix it in the project file. |

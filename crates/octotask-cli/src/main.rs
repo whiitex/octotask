@@ -18,7 +18,7 @@ use octotask_core::{
     Editor, Error, Gh, Git, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
     Placement, Project, PullRequest, Registry, RepoChanges, Result, Running, Ssh, Stopper,
     Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch, checkout_workspace,
-    create_workspace, dev_changes, fetch_repos, find_run, locate_workspace, open_panes,
+    create_workspace, dev_changes, fetch_repos, find_run, live_runs, locate_workspace, open_panes,
     open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
     remove_workspace_and_logs, resolve_location, review_workspace, save_dev_changes,
     set_project_location, start_workspace, status, unregister_repo, update_repo,
@@ -33,10 +33,10 @@ use prompts::{
     ask_repo_settings, ask_what_to_review,
 };
 use utils::{
-    Output, ProjectDocument, RepoDocument, Report, parse_placement, placement_from,
-    print_dev_changes, print_fetch_report, print_open_report, print_projects, print_pull_report,
-    print_repos, print_run, print_status, print_up_event, print_usage_failure, print_workspace,
-    repo_label, report_exit_code,
+    Output, ProjectConfig, ProjectDocument, RepoConfig, RepoDocument, Report, parse_placement,
+    placement_from, ports_text, print_dev_changes, print_fetch_report, print_open_report,
+    print_projects, print_pull_report, print_repos, print_run, print_services, print_status,
+    print_up_event, print_usage_failure, print_workspace, print_yaml, repo_label, report_exit_code,
 };
 use widgets::Spinner;
 
@@ -168,7 +168,12 @@ enum Command {
     #[command(subcommand)]
     Pr(PrCommand),
     /// Show the project, its repos and the checkouts of every workspace
-    Status,
+    Status {
+        /// Show instead every `octok up` running now, of every project: its repos, where
+        /// they run and its ports
+        #[arg(long)]
+        services: bool,
+    },
     /// Type the passphrase of an ssh key once: `ssh-add` asks for it and keeps it
     SetSshPassphrase {
         /// Machine whose key to unlock (defaults to every other machine of the project)
@@ -199,6 +204,8 @@ enum ProjectCommand {
     },
     /// List projects
     Ls,
+    /// Print the settings of the project, as saved: commands and env values included
+    Show,
     /// Set the default project
     Use {
         /// Project to make the default
@@ -343,6 +350,12 @@ enum RepoCommand {
     },
     /// List the project's repos
     Ls,
+    /// Print the settings of a repo, and those it has in each workspace: commands and env
+    /// values included
+    Show {
+        /// Key or alias of the repo
+        repo: String,
+    },
     /// Change the alias, the base branch, the url, the location, the commands, the env values or
     /// the log paths of a repo
     Set {
@@ -370,6 +383,13 @@ struct ProjectSetArgs {
     /// Go back to this machine
     #[arg(long)]
     no_location: bool,
+    /// Port that `octok up` chooses, read as `{{ports.<name>}}`, with the ports it may take,
+    /// e.g. `backend=9005,9100-9110`, or `<name>` alone for any port: can be repeated
+    #[arg(long, value_name = "NAME[=PORTS]")]
+    port: Vec<String>,
+    /// Remove a port: can be repeated
+    #[arg(long, value_name = "NAME")]
+    no_port: Vec<String>,
 }
 
 #[derive(Args)]
@@ -537,6 +557,10 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
         Command::Project(ProjectCommand::Set { changes }) => {
             return set_project(&registry, &resolve_project()?, &changes, out);
         }
+        Command::Project(ProjectCommand::Show) => {
+            let config = ProjectConfig::read(&registry, &resolve_project()?)?;
+            out.result(&config, print_yaml);
+        }
         Command::SetSshPassphrase { host } => {
             out.needs_terminal("octok set-ssh-passphrase")?;
             set_ssh_passphrase(&registry, host, resolve_project)?;
@@ -652,7 +676,8 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
                 out,
             );
         }
-        Command::Status => {
+        Command::Status { services: true } => print_services(out, &live_runs(registry.home())?),
+        Command::Status { services: false } => {
             let project = registry.load_project(&resolve_project()?)?;
             out.result(&status(registry.home(), &project)?, print_status);
         }
@@ -707,7 +732,9 @@ fn project(registry: &Registry, cmd: ProjectCommand, out: Output) -> Result<()> 
                 println!("default project: {name}");
             });
         }
-        ProjectCommand::Set { .. } => unreachable!("handled by `run`, which knows the project"),
+        ProjectCommand::Set { .. } | ProjectCommand::Show => {
+            unreachable!("handled by `run`, which knows the project")
+        }
         ProjectCommand::Rm { force, name } => {
             remove_project(registry, &name, force)?;
             let default = registry.default_project()?;
@@ -749,6 +776,10 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
             });
         }
         RepoCommand::Ls => print_repos(out, &registry.load_project(project_name)?),
+        RepoCommand::Show { repo } => {
+            let project = registry.load_project(project_name)?;
+            out.result(&RepoConfig::new(&project, &repo)?, print_yaml);
+        }
         RepoCommand::Set { repo, changes } => {
             if let Some(branch) = &changes.branch {
                 let env = changes.env_changes();
@@ -872,6 +903,7 @@ fn set_project(
         let project = registry.load_project(project_name)?;
         cloned_again = Some(fetch_repos(registry.home(), &project));
     }
+    set_project_ports(registry, project_name, changes, out)?;
     let mut document = ProjectDocument::read(registry, project_name)?;
     document.repos = cloned_again;
     let report = document.repos.as_deref().unwrap_or_default();
@@ -881,6 +913,39 @@ fn set_project(
 }
 
 /// Warns on stderr about the repos whose remote lacks the new base.
+/// `--port` and `--no-port`, all saved or none.
+fn set_project_ports(
+    registry: &Registry,
+    project_name: &str,
+    changes: &ProjectSetArgs,
+    out: Output,
+) -> Result<()> {
+    let set = changes.port.iter().map(|port| match port.split_once('=') {
+        Some((name, allowed)) => (name, Some(allowed)),
+        None => (port.as_str(), Some("any")),
+    });
+    let removed = changes.no_port.iter().map(|name| (name.as_str(), None));
+    let ports: Vec<_> = set.chain(removed).collect();
+    if ports.is_empty() {
+        return Ok(());
+    }
+    registry.update_project(project_name, |project| {
+        ports
+            .iter()
+            .try_for_each(|(name, allowed)| project.set_port(name, *allowed))
+    })?;
+    for (name, allowed) in ports {
+        match allowed {
+            Some(allowed) => out.note(format_args!(
+                "port `{name}` of {project_name}: {}",
+                allowed.trim()
+            )),
+            None => out.note(format_args!("removed port `{name}` from {project_name}")),
+        }
+    }
+    Ok(())
+}
+
 fn set_project_base(registry: &Registry, project_name: &str, base: &str) -> Result<()> {
     let project = registry.update_project(project_name, |project| {
         project.set_base(base)?;
@@ -1218,10 +1283,14 @@ fn up(
         "project": project_name,
         "workspace": workspace,
         "repos": running.started().collect::<Vec<_>>(),
+        "ports": running.ports(),
         "logs": running.logs(),
     });
     out.result(&started, |_| {
-        eprintln!("logs: {}", running.logs().display())
+        eprintln!("logs: {}", running.logs().display());
+        if !running.ports().is_empty() {
+            eprintln!("ports: {}", ports_text(running.ports()));
+        }
     });
     let mut failed = Vec::new();
     let all_succeeded = running.wait(|event| {

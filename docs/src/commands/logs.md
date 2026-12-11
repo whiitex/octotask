@@ -149,7 +149,7 @@ With `--json`, the run is one document that names the files instead of holding t
 
 ```console
 $ octok up backend --json
-{"schema":1,"event":"started","project":"shop","workspace":"feat-cart","repos":["shop-backend"],"logs":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
+{"schema":1,"event":"started","project":"shop","workspace":"feat-cart","repos":["shop-backend"],"ports":{},"logs":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
 {"schema":1,"event":"output","repo":"shop-backend","line":"$ echo listening; exit 2"}
 {"schema":1,"event":"output","repo":"shop-backend","line":"listening"}
 {"schema":1,"event":"exited","repo":"shop-backend","code":2,"signal":null,"outcome":"failed"}

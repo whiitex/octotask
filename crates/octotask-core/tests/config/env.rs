@@ -1,3 +1,4 @@
+use indexmap::IndexMap;
 use octotask_core::{Error, Project};
 
 fn shop() -> Project {
@@ -27,7 +28,9 @@ fn a_value_without_templates_is_passed_as_it_is() {
         .unwrap();
 
     assert_eq!(
-        project.resolved_env("backend", "feat-login").unwrap(),
+        project
+            .resolved_env("backend", "feat-login", &IndexMap::new())
+            .unwrap(),
         pairs(&[("URL", "http://x/?a=b {c} $HOME")])
     );
 }
@@ -47,7 +50,9 @@ fn project_and_workspace_variables_are_replaced() {
         .unwrap();
 
     assert_eq!(
-        project.resolved_env("backend", "feat-Login.v2").unwrap(),
+        project
+            .resolved_env("backend", "feat-Login.v2", &IndexMap::new())
+            .unwrap(),
         pairs(&[("NAME", "shop-feat-Login.v2"), ("SLUG", "feat-login-v2")])
     );
 }
@@ -73,11 +78,15 @@ fn a_repo_reads_the_env_of_another_by_key_or_alias() {
         .unwrap();
 
     assert_eq!(
-        project.resolved_env("frontend", "feat-other").unwrap(),
+        project
+            .resolved_env("frontend", "feat-other", &IndexMap::new())
+            .unwrap(),
         pairs(&[("BY_KEY", "http://localhost:9008"), ("BY_ALIAS", "9008")])
     );
     assert_eq!(
-        project.resolved_env("frontend", "feat-login").unwrap(),
+        project
+            .resolved_env("frontend", "feat-login", &IndexMap::new())
+            .unwrap(),
         pairs(&[("BY_KEY", "http://localhost:9009"), ("BY_ALIAS", "9009")])
     );
 }
@@ -100,13 +109,15 @@ fn chains_are_resolved() {
         .unwrap();
 
     assert_eq!(
-        project.resolved_env("frontend", "feat-login").unwrap(),
+        project
+            .resolved_env("frontend", "feat-login", &IndexMap::new())
+            .unwrap(),
         pairs(&[("API", "http://localhost:9008/api")])
     );
 }
 
 fn undefined(project: &Project, key: &str, workspace: &str) -> (String, String, String) {
-    match project.resolved_env(key, workspace) {
+    match project.resolved_env(key, workspace, &IndexMap::new()) {
         Err(Error::UndefinedVariable {
             repo,
             name,
@@ -171,7 +182,9 @@ fn a_loop_is_an_error() {
         .set_repo_env("backend", "B", Some("x{{repos.api.env.A}}"))
         .unwrap();
 
-    let error = project.resolved_env("backend", "feat-login").unwrap_err();
+    let error = project
+        .resolved_env("backend", "feat-login", &IndexMap::new())
+        .unwrap_err();
 
     assert!(
         matches!(&error, Error::EnvCycle(chain) if chain == &["backend.A", "backend.B", "backend.A"]),
@@ -194,7 +207,9 @@ fn errors_never_show_a_value() {
         )
         .unwrap();
 
-    let error = project.resolved_env("backend", "feat-login").unwrap_err();
+    let error = project
+        .resolved_env("backend", "feat-login", &IndexMap::new())
+        .unwrap_err();
 
     assert_eq!(
         error.to_string(),
@@ -230,7 +245,87 @@ fn a_repo_with_a_dot_in_its_key_or_alias_can_be_read() {
         .unwrap();
 
     assert_eq!(
-        project.resolved_env("backend", "feat-login").unwrap(),
+        project
+            .resolved_env("backend", "feat-login", &IndexMap::new())
+            .unwrap(),
         pairs(&[("BY_KEY", "4000"), ("BY_ALIAS", "4000")])
+    );
+}
+
+#[test]
+fn a_port_is_the_same_in_every_value_that_reads_it() {
+    let mut project = shop();
+    project.set_port("api", Some("9005,9100-9110")).unwrap();
+    project
+        .set_repo_env("backend", "PORT", Some("{{ports.api}}"))
+        .unwrap();
+    project
+        .set_repo_env(
+            "frontend",
+            "API_URL",
+            Some("http://127.0.0.1:{{ ports.api }}/v1"),
+        )
+        .unwrap();
+    let ports = IndexMap::from([("api".to_string(), 9100)]);
+
+    assert_eq!(
+        project.resolved_env("backend", "feat", &ports).unwrap(),
+        pairs(&[("PORT", "9100")])
+    );
+    assert_eq!(
+        project.resolved_env("frontend", "feat", &ports).unwrap(),
+        pairs(&[("API_URL", "http://127.0.0.1:9100/v1")])
+    );
+}
+
+#[test]
+fn a_port_not_chosen_is_not_defined() {
+    let mut project = shop();
+    project
+        .set_repo_env("backend", "PORT", Some("{{ports.nope}}"))
+        .unwrap();
+
+    match project.resolved_env("backend", "feat", &IndexMap::new()) {
+        Err(Error::UndefinedVariable { variable, .. }) => assert_eq!(variable, "ports.nope"),
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        project
+            .set_repo_env("backend", "PORT", Some("{{ports.}}"))
+            .is_err()
+    );
+}
+
+#[test]
+fn the_ports_a_repo_reads_include_those_of_the_values_it_reads() {
+    let mut project = shop();
+    project
+        .set_repo_env("backend", "URL", Some("{{ports.api}}/{{ports.db}}"))
+        .unwrap();
+    project
+        .set_repo_env("backend", "LOOP", Some("{{repos.frontend.env.LOOP}}"))
+        .unwrap();
+    project
+        .set_repo_env(
+            "frontend",
+            "LOOP",
+            Some("{{repos.api.env.LOOP}} {{ports.web}}"),
+        )
+        .unwrap();
+    project
+        .set_repo_env(
+            "frontend",
+            "API",
+            Some("{{repos.api.env.URL}} {{ports.api}}"),
+        )
+        .unwrap();
+
+    assert_eq!(
+        project.ports_read_by("frontend", "feat"),
+        ["web", "api", "db"]
+    );
+    assert_eq!(
+        project.ports_read_by("backend", "feat"),
+        ["api", "db", "web"]
     );
 }

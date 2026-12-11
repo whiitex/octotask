@@ -107,16 +107,21 @@ See [Reviewing a pull request](https://whiitex.github.io/octotask/guides/review-
 
 ```console
 $ octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
-$ octok repo set backend --run 'uv run main.py' --env PORT=9005
-$ octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ repos.backend.env.PORT }}'
+$ octok project set --port backend=9005,9100-9110
+$ octok repo set backend --run 'uv run main.py' --env 'PORT={{ ports.backend }}'
+$ octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ ports.backend }}'
 $ octok repo set backend --log logs
 $ octok up
+$ octok status --services
 $ octok logs
 ```
 
 Every repository with a run command starts in its checkout, after its setup command the first time, and `Ctrl-C` stops them all.
 In WezTerm, and in Ghostty on macOS, each repository opens in a pane of its own on the right; elsewhere, with `--inline` or with `--json`, the output is shown together with the name in front.
-A value shared between repositories, such as the port of the backend, is written once and read by the others, and a workspace can override it to run beside another one.
+A value shared between repositories is written once and read by the others, and a workspace can override it to run beside another one.
+A port declared with `octok project set --port` is chosen by `octok up` among the allowed ones: free on every machine that uses it, the same for the backend and the frontend that calls it, and kept across runs of the workspace.
+`octok status --services` lists every `octok up` running, of every project, with its ports and machines.
+`octok project show` and `octok repo show <repo>` print the saved settings.
 Each run is saved in `~/.octotask/logs`, on this machine: `octok logs` shows how each repository ended, and `octok logs <repo>` prints what it printed.
 `octok rm` keeps the logs of a workspace, and `octok rm --logs` deletes them too.
 The files a repository writes under its log paths, such as `logs`, are copied into the run too, and `--json` documents of a repository list those paths as `logs`.

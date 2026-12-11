@@ -11,7 +11,7 @@ Docker Compose names a project after its folder, and a checkout has the same fol
 2. Start the services in the run command, before the backend: `docker compose up -d --wait && exec uv run main.py`.
    `--wait` returns once the health checks pass, and `exec` makes the backend the command that `octok up` follows and stops.
 3. Name the Compose project after the workspace, with the env value `COMPOSE_PROJECT_NAME=backend-{{ workspace.slug }}`: the slug is lowercase, as Compose wants.
-4. Give every other workspace that runs at the same time its own ports, with `--env ... --branch <branch>`.
+4. Give every other workspace that runs at the same time its own ports: declare them with [`octok project set --port`](../commands/project.md) and read them as `{{ ports.<name> }}`, or set them with `--env ... --branch <branch>`.
 5. Stop or remove the containers with `docker compose -p <project>`: they outlive `octok up`, and `octok rm` does not touch them.
 
 ## Example: the compose file

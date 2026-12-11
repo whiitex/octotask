@@ -1002,3 +1002,35 @@ fn a_repo_without_logs_saves_no_logs_key() {
     let yaml = serde_saphyr::to_string(&project).unwrap();
     assert!(!yaml.contains("logs"), "{yaml}");
 }
+
+#[test]
+fn ports_are_set_and_removed() {
+    let mut project = project_with_backend();
+    project.set_port("backend", Some("9005,9100-9110")).unwrap();
+    project.set_port("frontend", Some("any")).unwrap();
+    assert_eq!(project.ports["backend"], "9005,9100-9110");
+    assert_eq!(project.ports["frontend"], "any");
+
+    project.set_port("backend", None).unwrap();
+    assert!(!project.ports.contains_key("backend"));
+    project.set_port("frontend", None).unwrap();
+    let yaml = serde_saphyr::to_string(&project).unwrap();
+    assert!(!yaml.contains("ports:"), "{yaml}");
+}
+
+#[test]
+fn invalid_ports_are_refused() {
+    let mut project = project_with_backend();
+    match project.set_port("backend", Some("9010-9005")) {
+        Err(Error::InvalidPorts { name, reason }) => {
+            assert_eq!(name, "backend");
+            assert_eq!(reason, "has a range that ends before it starts");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        project.set_port("bad name", Some("any")),
+        Err(Error::InvalidName { .. })
+    ));
+    assert!(project.ports.is_empty());
+}

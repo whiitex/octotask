@@ -14,6 +14,7 @@ What `octok status` prints for a project: its repositories, its workspaces, the 
 |---|---|
 | `octok status` | Prints the project, its repositories, its workspaces and the orphan caches. |
 | `octok status -p <project>` | Does the same for the named project. |
+| `octok status --services` | Lists every `octok up` running now, of every project, with its ports and where each repository runs. |
 | `octok status --json` | Prints one document with the same information and more detail: see [JSON output](../agents/json-output.md). |
 
 ## Rules
@@ -29,6 +30,9 @@ What `octok status` prints for a project: its repositories, its workspaces, the 
   A key renamed by hand in the project file leaves one behind; `octok status` only reports it, and you can delete the folder.
 - **Errors:** a checkout that cannot be read does not hide the other rows, and the command still exits with code 0.
   A machine that cannot be reached fails the whole command with the error of `ssh` and exit code 7; without a terminal, `ssh` fails instead of asking a question.
+- **`--services`** reads the [run folders](logs.md) on this machine, so it needs no project and ignores `-p`.
+  Each `octok up` running now is a line with its project, its workspace and its [ports](up.md#rules), then a row per repository: alias or key, location, and `running` or how it ended.
+  With nothing running it prints ``no `octok up` is running``.
 - **A closed pipe**, as in `octok status | head -1`, ends the command quietly.
 
 What a line can show:
@@ -135,6 +139,21 @@ workspaces:
   feat-search  /Users/you/.octotask/workspaces/remote/feat-search
     shop-agent     feat/search  a1ea388  Tune the prompt (3 days ago)  [not on the remote]  [api-dev-1:/home/ubuntu/.octotask/workspaces/remote/feat-search/shop-agent]
     shop-frontend  feat/search  1ec5189  Add cart page (2 days ago)  [not on the remote]
+```
+
+## Example: what is running
+
+Two workspaces of `shop` and one of `blog`:
+
+```text
+$ octok status --services
+shop  feat-cart  ports: backend=9100 frontend=23411
+  frontend  local                          running
+  backend   api-dev-1:/home/you/.octotask  running
+shop  feat-login  ports: backend=9005 frontend=17240
+  backend   api-dev-1:/home/you/.octotask  running
+blog  main
+  site  local  failed (exit code 1)
 ```
 
 ## Related pages

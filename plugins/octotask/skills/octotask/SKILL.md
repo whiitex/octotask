@@ -165,6 +165,9 @@ These lose work or change what the user set up, so ask first and run them only o
 | `octok fetch --json` | Fetches every repository of the project into its clone. |
 | `octok repo ls --json` | Lists the repositories with their key, alias, URL, base branch, location and `logs`, the paths of the log files that `octok up` copies. |
 | `octok project ls --json` | Lists the projects and the default one. |
+| `octok project show --json` | Prints the project file as it is saved: repositories, commands, env values, `ports` and the settings of each workspace. |
+| `octok repo show <repo> --json` | Prints the settings of one repository, and those it has in each workspace. |
+| `octok status --services --json` | Lists every `octok up` running now, of every project, with its ports and where each repository runs. |
 | `octok dev show --json` | Shows the dev changes saved for each repository: the local-only edits that every new workspace gets and no commit contains. |
 | `octok up --branch <branch> --json` | Starts every repository of the workspace that has a run command, and stays attached until they end. |
 | `octok logs [<repo>] --branch <branch> --json` | Shows the last run of `octok up` in the workspace: how each repository ended, in `terminal` the file of what it printed, and in `files` the folder of the copies of its log files. `--run <id>` reads an older one. |

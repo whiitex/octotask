@@ -128,6 +128,7 @@ workspaces:
 | `name` | yes | The name of the project. It must be the file name without `.yaml`. |
 | `base` | yes | The [base branch](../concepts.md#base-branch) of every repository that does not set its own. |
 | `location` | no | Where the repositories live unless they say otherwise. Left out means this machine. |
+| `ports` | no | The ports `octok up` chooses, by name: `any`, or ports and `a-b` ranges joined by `,`. Read as `{{ ports.<name> }}`: see [Running](../commands/up.md#rules). Set by `octok project set --port`. |
 | `repos` | no | The registered repositories, by key. Left out means none. |
 | `workspaces` | no | The settings of the workspaces that have any, by workspace name. |
 
@@ -239,7 +240,7 @@ $ octok status
 error: /Users/you/.octotask/projects/shop.yaml: file declares project `other` but is named after `shop`
 $ printf 'version: 1\nname: shop\nbase: staging\nrepo: {}\n' > .octotask/projects/shop.yaml
 $ octok status
-error: /Users/you/.octotask/projects/shop.yaml: unknown field `repo`, expected one of version, name, base, location, repos, workspaces at line 4, column 1
+error: /Users/you/.octotask/projects/shop.yaml: unknown field `repo`, expected one of version, name, base, location, ports, repos, workspaces at line 4, column 1
 $ printf 'version: 1\nname: shop\nbase: staging\nlocation: api-dev-1\n' > .octotask/projects/shop.yaml
 $ octok status
 error: /Users/you/.octotask/projects/shop.yaml: invalid location `api-dev-1`: expected `local` or `<host>:<absolute path>` at line 4, column 11

@@ -19,6 +19,7 @@ A `<repo>` is a key or an alias.
 |---|---|
 | `octok repo add <url>` | Registers and clones the repository. Takes `--name`, `--alias`, `--base` and `--location`. |
 | `octok repo ls` | Lists the repositories. |
+| `octok repo show <repo>` | Prints the settings of the repository as YAML: `key`, `config` as in the project file, and `workspaces`, the settings it has in each workspace. |
 | `octok repo set <repo> <option>...` | Changes one repository. Takes every option below except `--name`. |
 | `octok repo rm <repo>` | Unregisters the repository and deletes its clone. |
 | `--name <key>` | Chooses the key instead of the one of the URL. |
@@ -37,6 +38,8 @@ A `<repo>` is a key or an alias.
 - **Order:** every command lists and handles the repositories in the order they were added.
 - **`repo ls`** shows the key, the alias in parentheses, the base branch in effect and the URL, plus a location column (`local` or a [location](locations.md)) when some repository lives elsewhere.
   `--json` gives the key, alias, URL, base branch, location and log paths.
+- **`repo show`** prints the settings as they are saved, run commands and env values included, which may hold secrets.
+  `workspaces` is left out when no workspace has a setting for the repository; `--json` prints the same as one document.
 - **URL:** anything `git clone` takes: `https://`, `http://`, `ssh://`, `git://`, `file://`, the scp-like `git@github.com:acme/shop-backend.git`, or an absolute path.
   `octok` runs your own `git`, with your credentials and configuration.
   On another machine, that machine's `git` clones with its own access, and a path is a path there.
@@ -181,6 +184,17 @@ $ octok repo set shop-agent --log ../logs
 error: invalid log path `../logs` of repo `shop-agent`: must not contain `..`
 $ octok repo set shop-agent --log logs/ --no-log logs
 error: invalid log path `logs` of repo `shop-agent`: is both added and removed
+```
+
+## Example: see a repository
+
+```console
+$ octok repo show backend
+project: shop
+key: shop-backend
+config:
+  alias: backend
+  url: git@github.com:acme/shop-backend.git
 ```
 
 ## Example: unregister a repository

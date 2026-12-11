@@ -7,6 +7,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
+use indexmap::IndexMap;
 use jiff::ZonedDateTime;
 use serde::Serialize;
 
@@ -48,6 +49,7 @@ impl RunLog {
         project: &str,
         workspace: &str,
         repos: &[RepoStart],
+        ports: &IndexMap<String, u16>,
     ) -> Result<Self> {
         let runs_dir = home.workspace_logs_dir(project, workspace);
         let runs = list_runs(&runs_dir)?;
@@ -60,7 +62,8 @@ impl RunLog {
             .map(|repo| LogFile::create(terminal_path(&dir, repo.key)))
             .collect::<Result<_>>()?;
         let timeline = LogFile::create(dir.join(TIMELINE_FILE))?;
-        let summary = RunSummary::new(&id, project, workspace, &started, repos);
+        let mut summary = RunSummary::new(&id, project, workspace, &started, repos);
+        summary.ports = ports.clone();
         let log = Self {
             labels: labels(&summary.repos),
             summary,
@@ -89,6 +92,10 @@ impl RunLog {
     }
 
     /// Label of the repo at `index`, not padded.
+    pub(crate) fn ports(&self) -> &IndexMap<String, u16> {
+        &self.summary.ports
+    }
+
     pub(crate) fn plain_label(&self, index: usize) -> &str {
         self.summary.repos[index].label()
     }
@@ -167,6 +174,7 @@ impl RunSummary {
             started: rfc3339(started),
             stopped: None,
             ended: None,
+            ports: IndexMap::new(),
             repos: repos.iter().map(RepoRun::new).collect(),
         }
     }

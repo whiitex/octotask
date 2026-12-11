@@ -52,6 +52,7 @@ Commands:
 
 - [`octok project init`](#octok-project-init): Create a new project and make it the default
 - [`octok project ls`](#octok-project-ls): List projects
+- [`octok project show`](#octok-project-show): Print the settings of the project, as saved: commands and env values included
 - [`octok project use`](#octok-project-use): Set the default project
 - [`octok project set`](#octok-project-set): Change the settings of the project
 - [`octok project rm`](#octok-project-rm): Delete a project, its list of repos and their clones
@@ -81,6 +82,14 @@ List projects
 Usage: octok project ls [OPTIONS]
 ```
 
+## `octok project show`
+
+Print the settings of the project, as saved: commands and env values included
+
+```text
+Usage: octok project show [OPTIONS]
+```
+
 ## `octok project use`
 
 Set the default project
@@ -98,7 +107,7 @@ Arguments:
 Change the settings of the project
 
 ```text
-Usage: octok project set [OPTIONS] <--base <BASE>|--location <LOCATION>|--no-location>
+Usage: octok project set [OPTIONS] <--base <BASE>|--location <LOCATION>|--no-location|--port <NAME[=PORTS]>|--no-port <NAME>>
 ```
 
 Options:
@@ -106,6 +115,8 @@ Options:
 - `--base <BASE>`: Default base branch for the project's repos
 - `--location <LOCATION>`: Machine where the project's repos live: `local`, `<host>` or `<host>:<path>`
 - `--no-location`: Go back to this machine
+- `--port <NAME[=PORTS]>`: Port that `octok up` chooses, read as `{{ports.<name>}}`, with the ports it may take, e.g. `backend=9005,9100-9110`, or `<name>` alone for any port: can be repeated
+- `--no-port <NAME>`: Remove a port: can be repeated
 
 ## `octok project rm`
 
@@ -135,6 +146,7 @@ Commands:
 
 - [`octok repo add`](#octok-repo-add): Register a git repo in the project and clone it
 - [`octok repo ls`](#octok-repo-ls): List the project's repos
+- [`octok repo show`](#octok-repo-show): Print the settings of a repo, and those it has in each workspace: commands and env values included
 - [`octok repo set`](#octok-repo-set): Change the alias, the base branch, the url, the location, the commands, the env values or the log paths of a repo
 - [`octok repo rm`](#octok-repo-rm): Unregister a repo, given by key or alias, and delete its clone
 
@@ -164,6 +176,18 @@ List the project's repos
 ```text
 Usage: octok repo ls [OPTIONS]
 ```
+
+## `octok repo show`
+
+Print the settings of a repo, and those it has in each workspace: commands and env values included
+
+```text
+Usage: octok repo show [OPTIONS] <REPO>
+```
+
+Arguments:
+
+- `<REPO>`: Key or alias of the repo
 
 ## `octok repo set`
 
@@ -432,6 +456,10 @@ Show the project, its repos and the checkouts of every workspace
 ```text
 Usage: octok status [OPTIONS]
 ```
+
+Options:
+
+- `--services`: Show instead every `octok up` running now, of every project: its repos, where they run and its ports
 
 ## `octok set-ssh-passphrase`
 

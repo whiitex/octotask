@@ -1,16 +1,25 @@
 //! The values a repo declares for its commands, and the templates that read them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use indexmap::IndexMap;
 
 use super::project::Project;
 use crate::{Error, Result};
 
 impl Project {
-    /// Env values of a repo in a workspace, templates replaced: undefined or looping ones fail.
-    pub fn resolved_env(&self, key: &str, workspace: &str) -> Result<Vec<(String, String)>> {
+    /// Env values of a repo in a workspace, templates replaced with `ports` too: undefined
+    /// or looping ones fail.
+    pub fn resolved_env(
+        &self,
+        key: &str,
+        workspace: &str,
+        ports: &IndexMap<String, u16>,
+    ) -> Result<Vec<(String, String)>> {
         let mut resolver = Resolver {
             project: self,
             workspace,
+            ports,
             resolved: HashMap::new(),
             reading: Vec::new(),
         };
@@ -18,6 +27,21 @@ impl Project {
             .into_keys()
             .map(|name| Ok((name.to_string(), resolver.value(key, name)?)))
             .collect()
+    }
+
+    /// Names of the ports the env of a repo reads, also through the env of other repos, in
+    /// the order they are read.
+    pub fn ports_read_by<'a>(&'a self, key: &'a str, workspace: &str) -> Vec<&'a str> {
+        let mut reader = PortReader {
+            project: self,
+            workspace,
+            visited: HashSet::new(),
+            ports: Vec::new(),
+        };
+        for name in self.effective_env(key, workspace).into_keys() {
+            reader.read(key, name);
+        }
+        reader.ports
     }
 }
 
@@ -35,6 +59,7 @@ pub(crate) enum Variable<'a> {
     ProjectName,
     WorkspaceName,
     WorkspaceSlug,
+    Port(&'a str),
     /// `repo` is a key or an alias.
     RepoEnv {
         repo: &'a str,
@@ -46,6 +71,7 @@ pub(crate) enum Variable<'a> {
 struct Resolver<'a> {
     project: &'a Project,
     workspace: &'a str,
+    ports: &'a IndexMap<String, u16>,
     /// By repo key and name.
     resolved: HashMap<(&'a str, &'a str), String>,
     /// The values being resolved, outermost first: one read again is a loop.
@@ -95,11 +121,50 @@ impl<'a> Resolver<'a> {
             Variable::ProjectName => Some(Ok(self.project.name.clone())),
             Variable::WorkspaceName => Some(Ok(self.workspace.to_string())),
             Variable::WorkspaceSlug => Some(Ok(slug(self.workspace))),
+            Variable::Port(name) => self.ports.get(name).map(|port| Ok(port.to_string())),
             Variable::RepoEnv { repo, name } => {
                 let key = self.project.resolve_repo(repo).ok()?;
                 let env = self.project.effective_env(key, self.workspace);
                 let (name, _) = env.get_key_value(name)?;
                 Some(self.value(key, name))
+            }
+        }
+    }
+}
+
+/// Collects the ports that env values read, each value once.
+struct PortReader<'a, 'w> {
+    project: &'a Project,
+    workspace: &'w str,
+    visited: HashSet<(&'a str, &'a str)>,
+    ports: Vec<&'a str>,
+}
+
+impl<'a> PortReader<'a, '_> {
+    /// Values that are not defined or do not parse read nothing: resolving them fails later.
+    fn read(&mut self, key: &'a str, name: &'a str) {
+        if !self.visited.insert((key, name)) {
+            return;
+        }
+        let env = self.project.effective_env(key, self.workspace);
+        let Some(Ok(pieces)) = env.get(name).map(|template| parse_template(template)) else {
+            return;
+        };
+        for piece in pieces {
+            match piece {
+                Piece::Variable {
+                    variable: Variable::Port(port),
+                    ..
+                } if !self.ports.contains(&port) => self.ports.push(port),
+                Piece::Variable {
+                    variable: Variable::RepoEnv { repo, name },
+                    ..
+                } => {
+                    if let Ok(key) = self.project.resolve_repo(repo) {
+                        self.read(key, name);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -153,6 +218,10 @@ fn parse_variable(text: &str) -> Option<Variable<'_>> {
         "project.name" => Some(Variable::ProjectName),
         "workspace.name" => Some(Variable::WorkspaceName),
         "workspace.slug" => Some(Variable::WorkspaceSlug),
+        _ if text.starts_with("ports.") => {
+            let name = &text["ports.".len()..];
+            (!name.is_empty()).then_some(Variable::Port(name))
+        }
         // A repo key or alias may hold `.`, an env name never does.
         _ => {
             let (repo, name) = text.strip_prefix("repos.")?.rsplit_once(".env.")?;
