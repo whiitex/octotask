@@ -195,7 +195,8 @@ Exit 3 with `undefined_variable` means an env value reads one that is not set: t
 ## Install
 
 Ask the user first.
-Every release has one archive per platform:
+With Homebrew, run `brew install whiitex/tap/octok`.
+Otherwise every release has one archive per platform:
 
 | Platform | Archive |
 |---|---|

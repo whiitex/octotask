@@ -21,8 +21,9 @@ main() {
 
 # True when version $1 is higher than version $2.
 is_higher() {
-    local IFS=.
-    local -a left=($1) right=($2)
+    local -a left right
+    IFS=. read -ra left <<<"$1"
+    IFS=. read -ra right <<<"$2"
     local i
     for i in 0 1 2; do
         if ((left[i] > right[i])); then return 0; fi

@@ -31,7 +31,7 @@ How `octok docs` prints the pages of this documentation from the binary you run,
 ```console
 $ octok docs | head -3
 introduction                  Introduction: The CLI `octok` runs the same git operation on every repository of a project, so a feature that touches a frontend, a backend and an agent is one branch, one folder and one command.
-getting-started/installation  Installation: What `octok` needs on your machine, how to install it from a release or from source, and how to update, remove and relocate it.
+getting-started/installation  Installation: What `octok` needs on your machine, how to install it with Homebrew, with Cargo, from a release or from source, and how to update, remove and relocate it.
 getting-started/quick-start   Quick start: A first session with `octok`: one project with two repositories, a workspace on a new branch, a commit pushed from it, a sync and a clean removal.
 $ octok docs | grep '^commands/docs '
 commands/docs                 Built-in documentation: How `octok docs` prints the pages of this documentation from the binary you run, and where else the same pages are.
