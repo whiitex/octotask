@@ -50,25 +50,29 @@ elif script -q /dev/null true </dev/null >/dev/null 2>&1; then
 fi
 [ -z "$terminal" ] || scratch=$(mktemp -d) || terminal=
 
-# Run by `sh` at the terminal: records its group, then runs the command `$OCTOK_COMMAND`.
+# Run by `sh` at the terminal: records its group, then runs the command `$OCTOK_COMMAND`
+# unless a stop came before the group was there to be signaled.
 # The terminal has no size until it is given one. Without the trap, `script` of BSD would
 # report a command that a signal ended as the signal number, not as 128 plus it; this
 # shell's own stderr is dropped, where it would write `Terminated` for it. The subshell
 # keeps that so in `dash`, which holds a command's redirections while it waits for it.
 at_terminal='printf %s "$$" >"$OCTOK_GROUP"
+[ ! -e "$OCTOK_STOPPED" ] || exit 143
 stty cols 80 rows 24 2>/dev/null
 case $TERM in "" | dumb) export TERM=xterm-256color ;; esac
 if [ -n "$OCTOK_SHELL" ]; then SHELL=$OCTOK_SHELL; else unset SHELL; fi
 command=$OCTOK_COMMAND
-unset OCTOK_COMMAND OCTOK_GROUP OCTOK_SHELL
+unset OCTOK_COMMAND OCTOK_GROUP OCTOK_STOPPED OCTOK_SHELL
 trap : TERM
 exec 3>&2 2>/dev/null
 (exec sh -c "$command" 2>&3 3>&-)
 exit "$?"'
 
-# Sends the signal `$1` to the process group of the last command at a terminal.
+# Sends the signal `$1` to the process group of the last command at a terminal. The mark comes
+# first: a command whose group is not recorded yet sees it once it records its group.
 signal_terminal() {
     [ -n "$terminal" ] || return 0
+    : >"$scratch/stopped"
     group=$(cat "$scratch/group" 2>/dev/null)
     [ -z "$group" ] || kill -"$1" -"$group" 2>/dev/null
 }
@@ -120,7 +124,8 @@ run_at_terminal() {
     mkfifo "$scratch/input" || exec sh -c "$1"
     cat "$scratch/input" 2>/dev/null | {
         exec 4>"$scratch/input"
-        export OCTOK_COMMAND="$1" OCTOK_GROUP="$scratch/group" OCTOK_SHELL="${SHELL-}"
+        export OCTOK_COMMAND="$1" OCTOK_GROUP="$scratch/group" OCTOK_STOPPED="$scratch/stopped"
+        export OCTOK_SHELL="${SHELL-}"
         if [ "$terminal" = util-linux ]; then
             SHELL=/bin/sh script -qec "$at_terminal" /dev/null 4>&-
         else
