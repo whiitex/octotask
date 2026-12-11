@@ -1,28 +1,53 @@
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, PipeReader};
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
-use super::workspace::{Member, chosen_keys, members_of_existing};
-use crate::adapters::{Commands, Lifeline, Supervised, supervise};
+use indexmap::IndexMap;
+
+use super::log_files::LogFiles;
+use super::ports::choose_ports;
+use super::runs::{Outcome, RepoStart, RunLog, plain_text};
+use super::workspace::{Member, chosen_keys, members_of_existing, only_chosen};
+use crate::adapters::{Commands, Lifeline, Supervised, require_rsync, supervise};
 use crate::{Error, Home, Project, Result};
+
+/// How often the log files of a running repo are copied.
+const COPY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// What the commands of a workspace do while `Running::wait` follows them.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum UpEvent<'a> {
     /// One line shown for a repo: a command octok runs, after `$ `, or what it wrote to
-    /// stdout or stderr.
-    Output { repo: &'a str, line: &'a str },
+    /// stdout or stderr, colors included. A document has it without them.
+    Output {
+        repo: &'a str,
+        #[serde(serialize_with = "without_colors")]
+        line: &'a str,
+    },
     Exited {
         repo: &'a str,
         #[serde(flatten, serialize_with = "code_and_signal")]
         status: ExitStatus,
+        outcome: Outcome,
     },
+    /// Something about the logs failed: the commands go on.
+    Warning { message: &'a str },
+}
+
+fn without_colors<S: Serializer>(
+    line: &&str,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_str(&plain_text(line))
 }
 
 /// `code` is `null` for a command ended by a signal, and `signal` is `null` otherwise.
@@ -41,6 +66,17 @@ pub struct Running {
     services: Vec<Service>,
     messages: Receiver<Message>,
     sender: Sender<Message>,
+    log: RunLog,
+    /// Set at the first write error of `log`: only that one is reported.
+    warned: bool,
+}
+
+/// Where the output of a started repo is written.
+pub(crate) struct TerminalLog<'a> {
+    pub(crate) repo: &'a str,
+    /// The alias, or the key, not padded.
+    pub(crate) label: &'a str,
+    pub(crate) path: &'a Path,
 }
 
 /// Asks the commands of a workspace to stop, from any thread.
@@ -50,12 +86,35 @@ struct Service {
     repo: String,
     /// `None` once the commands were asked to stop, or have ended.
     lifeline: Option<Lifeline>,
+    /// How the commands ended, decided then and reported after the last copy of the log files.
+    end: Option<(ExitStatus, Outcome)>,
 }
 
 enum Message {
-    Output { service: usize, line: String },
-    Exited { service: usize, status: ExitStatus },
+    Output {
+        service: usize,
+        line: String,
+    },
+    /// The commands ended.
+    Ended {
+        service: usize,
+        status: ExitStatus,
+    },
+    /// The last copy of the log files after `Ended` is done.
+    Exited {
+        service: usize,
+    },
+    Warning {
+        message: String,
+    },
     Stop,
+}
+
+/// Copies the log files of a repo every few seconds, from a thread of its own.
+struct Copier {
+    /// Dropped when the commands have ended, for the last copy.
+    running: Sender<()>,
+    thread: JoinHandle<()>,
 }
 
 /// Starts the repos of the workspace in their checkouts, each with its `run` command
@@ -67,21 +126,40 @@ pub fn start_workspace(
     workspace: &str,
     repos: &[&str],
 ) -> Result<Running> {
-    let to_run = repos_to_run(home, project, workspace, repos)?;
+    let mut to_run = repos_to_run(home, project, workspace, repos)?;
+    let readers: Vec<_> = to_run
+        .iter()
+        .map(|(member, _)| (member.key, &member.location))
+        .collect();
+    let chosen = choose_ports(home, project, workspace, &readers)?;
+    for (member, commands) in &mut to_run {
+        commands.env = project.resolved_env(member.key, workspace, &chosen.ports)?;
+    }
+    let log_files = start_log_files(&to_run)?;
+    let starts = repo_starts(&to_run)?;
+    let log = RunLog::create(home, &project.name, workspace, &starts, &chosen.ports)?;
+    // The run folder now says which ports are taken.
+    drop(chosen);
     let (sender, messages) = mpsc::channel();
     let mut services = Vec::new();
-    for (member, commands) in &to_run {
+    for ((member, commands), log_files) in to_run.iter().zip(log_files) {
         let supervised = supervise(&member.location, &member.worktree, commands)?;
-        let lifeline = follow(services.len(), supervised, sender.clone());
+        let copier = log_files.map(|files| {
+            Copier::start(member.key, files, log.files_dir(member.key), sender.clone())
+        });
+        let lifeline = follow(services.len(), supervised, copier, sender.clone());
         services.push(Service {
             repo: member.key.to_string(),
             lifeline: Some(lifeline),
+            end: None,
         });
     }
     Ok(Running {
         services,
         messages,
         sender,
+        log,
+        warned: false,
     })
 }
 
@@ -95,38 +173,104 @@ impl Running {
         Stopper(self.sender.clone())
     }
 
+    /// The ports chosen for this run, by name.
+    pub fn ports(&self) -> &IndexMap<String, u16> {
+        self.log.ports()
+    }
+
+    /// Folder of this run's logs.
+    pub fn logs(&self) -> &Path {
+        self.log.dir()
+    }
+
+    /// Label of every started repo, by key: alias or key, padded to the widest.
+    pub fn labels(&self) -> HashMap<String, String> {
+        let labels = self
+            .services
+            .iter()
+            .enumerate()
+            .map(|(index, service)| (service.repo.clone(), self.log.label(index).to_string()));
+        labels.collect()
+    }
+
+    /// Key, label and terminal log of every started repo, in the order they started.
+    pub(crate) fn terminal_logs(&self) -> Vec<TerminalLog<'_>> {
+        let logs = self
+            .services
+            .iter()
+            .enumerate()
+            .map(|(index, service)| TerminalLog {
+                repo: &service.repo,
+                label: self.log.plain_label(index),
+                path: self.log.terminal_log(index),
+            });
+        logs.collect()
+    }
+
     /// Follows the commands until all of them have ended, reporting what they print and
     /// how they end. Returns whether every repo ended well.
     pub fn wait(mut self, mut on_event: impl FnMut(UpEvent)) -> bool {
         let mut running = self.services.len();
         let mut all_succeeded = true;
+        let mut stopping = false;
         while running > 0 {
             // Never fails: this `Running` holds a sender.
             let Ok(message) = self.messages.recv() else {
                 break;
             };
             match message {
-                Message::Output { service, line } => on_event(UpEvent::Output {
-                    repo: &self.services[service].repo,
-                    line: &line,
-                }),
-                Message::Exited { service, status } => {
-                    running -= 1;
+                Message::Output { service, line } => {
+                    on_event(UpEvent::Output {
+                        repo: &self.services[service].repo,
+                        line: &line,
+                    });
+                    self.record(&mut on_event, |log| log.output(service, &line));
+                }
+                Message::Ended { service, status } => {
                     all_succeeded &= status.success();
+                    let outcome = Outcome::of(status, stopping);
                     self.services[service].lifeline = None;
+                    self.services[service].end = Some((status, outcome));
+                    self.record(&mut on_event, |log| log.exited(service, status, outcome));
+                }
+                Message::Exited { service } => {
+                    running -= 1;
+                    let (status, outcome) = self.services[service].end.expect("ended before");
                     on_event(UpEvent::Exited {
                         repo: &self.services[service].repo,
                         status,
+                        outcome,
                     });
                 }
+                Message::Warning { message } => on_event(UpEvent::Warning { message: &message }),
                 Message::Stop => {
+                    stopping = true;
                     for service in &mut self.services {
                         service.lifeline = None;
                     }
+                    self.record(&mut on_event, RunLog::stop_requested);
                 }
             }
         }
+        self.record(&mut on_event, RunLog::finish);
         all_succeeded
+    }
+
+    /// Writes to the run folder, reporting only its first failure as a warning: every later
+    /// write is still tried.
+    fn record(
+        &mut self,
+        on_event: &mut impl FnMut(UpEvent),
+        write: impl FnOnce(&mut RunLog) -> Result<()>,
+    ) {
+        if let Err(error) = write(&mut self.log)
+            && !self.warned
+        {
+            self.warned = true;
+            on_event(UpEvent::Warning {
+                message: &error.to_string(),
+            });
+        }
     }
 }
 
@@ -137,7 +281,8 @@ impl Stopper {
     }
 }
 
-/// The repos to start with their commands, once it is sure that each one has a checkout.
+/// The repos to start with their commands, env not resolved yet, once it is sure that each
+/// one has a checkout.
 fn repos_to_run<'a>(
     home: &Home,
     project: &'a Project,
@@ -152,24 +297,14 @@ fn repos_to_run<'a>(
         }
     }
     let mut to_run = Vec::new();
-    for member in members {
+    for member in only_chosen(members, chosen.as_deref()) {
         let Some(run) = project.effective_run(member.key, workspace) else {
             continue;
         };
-        if chosen
-            .as_ref()
-            .is_some_and(|keys| !keys.contains(&member.key))
-        {
-            continue;
-        }
-        if !member.has_worktree()? {
-            return Err(Error::NoWorktree {
-                repo: member.key.to_string(),
-                workspace: workspace.to_string(),
-            });
-        }
+        member.require_worktree(workspace)?;
         let setup = member.repo.setup.as_deref();
-        to_run.push((member, Commands { run, setup }));
+        let env = Vec::new();
+        to_run.push((member, Commands { run, setup, env }));
     }
     if to_run.is_empty() {
         return Err(Error::NothingToRun(workspace.to_string()));
@@ -177,9 +312,83 @@ fn repos_to_run<'a>(
     Ok(to_run)
 }
 
-/// Reports the output and the end of the commands of a repo, from a thread of its own.
-/// Returns what stops them when dropped.
-fn follow(service: usize, supervised: Supervised, sender: Sender<Message>) -> Lifeline {
+/// What the run folder says about each repo to run, read before anything starts.
+fn repo_starts<'a>(to_run: &'a [(Member, Commands)]) -> Result<Vec<RepoStart<'a>>> {
+    to_run
+        .iter()
+        .map(|(member, _)| {
+            let git = member.git();
+            Ok(RepoStart {
+                key: member.key,
+                alias: member.repo.alias.as_deref(),
+                location: member.location.to_string(),
+                branch: git.current_branch()?,
+                head: git.full_hash("HEAD")?,
+                logs: &member.repo.logs,
+            })
+        })
+        .collect()
+}
+
+/// Marks the start of the logs of each repo that has log paths, once `rsync` is there to copy them.
+fn start_log_files(to_run: &[(Member, Commands)]) -> Result<Vec<Option<LogFiles>>> {
+    if to_run
+        .iter()
+        .any(|(member, _)| !member.repo.logs.is_empty())
+    {
+        require_rsync()?;
+    }
+    to_run
+        .iter()
+        .map(|(member, _)| {
+            if member.repo.logs.is_empty() {
+                return Ok(None);
+            }
+            LogFiles::start(&member.location, &member.worktree, &member.repo.logs).map(Some)
+        })
+        .collect()
+}
+
+impl Copier {
+    /// Reports only the first failed copy of the repo `key`: every later round still tries.
+    fn start(key: &str, files: LogFiles, to: PathBuf, sender: Sender<Message>) -> Self {
+        let (running, ended) = mpsc::channel();
+        let key = key.to_string();
+        let thread = thread::spawn(move || {
+            let mut warned = false;
+            loop {
+                let last = ended.recv_timeout(COPY_INTERVAL) != Err(RecvTimeoutError::Timeout);
+                if let Err(error) = files.copy(&to)
+                    && !warned
+                {
+                    warned = true;
+                    let message = format!("cannot copy the logs of `{key}`: {error}");
+                    let _ = sender.send(Message::Warning { message });
+                }
+                if last {
+                    break;
+                }
+            }
+        });
+        Self { running, thread }
+    }
+
+    /// Makes the last copy and waits for it.
+    fn finish(self) {
+        drop(self.running);
+        // A copier that panicked has nothing left to copy.
+        let _ = self.thread.join();
+    }
+}
+
+/// Reports the output and the end of the commands of a repo, from a thread of its own,
+/// the end only after the last copy of its log files. Returns what stops them when dropped.
+fn follow(
+    service: usize,
+    supervised: Supervised,
+    copier: Option<Copier>,
+    sender: Sender<Message>,
+) -> Lifeline {
     let Supervised {
         lifeline,
         output,
@@ -192,7 +401,11 @@ fn follow(service: usize, supervised: Supervised, sender: Sender<Message>) -> Li
             let _ = sender.send(Message::Output { service, line });
         });
         let status = process.wait().expect("the command is waited for once");
-        let _ = sender.send(Message::Exited { service, status });
+        let _ = sender.send(Message::Ended { service, status });
+        if let Some(copier) = copier {
+            copier.finish();
+        }
+        let _ = sender.send(Message::Exited { service });
     });
     lifeline
 }

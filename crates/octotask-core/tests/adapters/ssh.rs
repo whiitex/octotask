@@ -102,7 +102,7 @@ fn a_host_that_cannot_be_reached_is_reported_with_a_hint() {
 }
 
 #[test]
-fn ssh_shares_one_connection_and_never_asks_without_a_terminal() {
+fn ssh_shares_one_connection_kept_alive_and_never_asks_without_a_terminal() {
     if is_child() {
         let _ = Git::at(&vm(), remote_home()).run(&["--version"]).unwrap();
 
@@ -110,6 +110,7 @@ fn ssh_shares_one_connection_and_never_asks_without_a_terminal() {
         for expected in [
             "-o ControlMaster=auto",
             "-o ControlPersist=60",
+            "-o ServerAliveInterval=5 -o ServerAliveCountMax=3",
             "-o BatchMode=yes",
             "-- vm exec env GIT_TERMINAL_PROMPT=0 git -C ",
         ] {
@@ -119,7 +120,7 @@ fn ssh_shares_one_connection_and_never_asks_without_a_terminal() {
     }
     FakeRemote::new().run_in_child(
         module_path!(),
-        "ssh_shares_one_connection_and_never_asks_without_a_terminal",
+        "ssh_shares_one_connection_kept_alive_and_never_asks_without_a_terminal",
     );
 }
 

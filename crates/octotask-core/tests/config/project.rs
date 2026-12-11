@@ -1,6 +1,8 @@
 use std::collections::HashMap;
+use std::fs;
 
-use octotask_core::{Error, Location, Project, repo_key_from_url};
+use octotask_core::{Error, Home, Location, Project, Registry, repo_key_from_url};
+use tempfile::TempDir;
 
 #[test]
 fn repo_key_is_derived_from_common_url_forms() {
@@ -369,7 +371,7 @@ fn remote_location(host: &str) -> Location {
 }
 
 #[test]
-fn location_falls_back_from_workspace_to_repo_to_project_to_local() {
+fn location_falls_back_from_repo_in_workspace_to_workspace_to_repo_to_project_to_local() {
     let mut project = Project::new("deeptree", "main").unwrap();
     project
         .add_repo("git@github.com:org/frontend.git", None, None)
@@ -378,9 +380,7 @@ fn location_falls_back_from_workspace_to_repo_to_project_to_local() {
         .add_repo("git@github.com:org/backend.git", None, None)
         .unwrap();
     let location = |project: &Project, key: &str, workspace: Option<&str>| {
-        project
-            .effective_location(&project.repos[key], workspace)
-            .clone()
+        project.effective_location(key, workspace).clone()
     };
     assert_eq!(location(&project, "backend", None), Location::Local);
 
@@ -416,6 +416,25 @@ fn location_falls_back_from_workspace_to_repo_to_project_to_local() {
         remote_location("repo-vm")
     );
 
+    project
+        .set_workspace_repo_location("feat-login", "frontend", Some(remote_location("own-vm")))
+        .unwrap();
+    assert_eq!(
+        location(&project, "frontend", Some("feat-login")),
+        remote_location("own-vm")
+    );
+    assert_eq!(
+        location(&project, "backend", Some("feat-login")),
+        remote_location("workspace-vm")
+    );
+    assert_eq!(
+        location(&project, "frontend", Some("feat-other")),
+        Location::Local
+    );
+    project
+        .set_workspace_repo_location("feat-login", "frontend", None)
+        .unwrap();
+
     project.set_workspace_location("feat-login", None).unwrap();
     assert_eq!(
         location(&project, "backend", Some("feat-login")),
@@ -447,13 +466,17 @@ fn locations_lists_each_machine_of_the_project_once() {
     project
         .set_workspace_location("feat-login", Some(remote_location("other-vm")))
         .unwrap();
+    project
+        .set_workspace_repo_location("feat-cart", "frontend", Some(remote_location("repo-vm")))
+        .unwrap();
 
     assert_eq!(
         project.locations(),
         [
             Location::Local,
             remote_location("vm"),
-            remote_location("other-vm")
+            remote_location("other-vm"),
+            remote_location("repo-vm")
         ]
     );
 }
@@ -575,11 +598,37 @@ fn a_workspace_keeps_its_run_commands_when_its_location_is_cleared() {
         Some("uv run main.py")
     );
     assert_eq!(
-        project.effective_location(&project.repos["backend"], Some("feat-login")),
+        project.effective_location("backend", Some("feat-login")),
         &Location::Local
     );
 
     project.forget_workspace("feat-login");
+    assert!(project.workspaces.is_empty());
+}
+
+#[test]
+fn a_workspace_repo_location_of_an_unknown_repo_is_refused() {
+    let mut project = project_with_backend();
+
+    let err = project
+        .set_workspace_repo_location("feat-login", "nope", Some(Location::Local))
+        .unwrap_err();
+
+    assert!(matches!(err, Error::RepoNotFound(_)), "{err:?}");
+    assert!(project.workspaces.is_empty());
+}
+
+#[test]
+fn clearing_a_workspace_repo_location_forgets_the_workspace_left_empty() {
+    let mut project = project_with_backend();
+    project
+        .set_workspace_repo_location("feat-login", "backend", Some(remote_location("vm")))
+        .unwrap();
+
+    project
+        .set_workspace_repo_location("feat-login", "backend", None)
+        .unwrap();
+
     assert!(project.workspaces.is_empty());
 }
 
@@ -642,4 +691,346 @@ fn a_review_needs_known_repos_and_valid_branches() {
         Err(Error::InvalidName { kind: "branch", .. })
     ));
     assert!(project.workspaces.is_empty());
+}
+
+fn env_of(project: &Project, key: &str, workspace: &str) -> Vec<(String, String)> {
+    project
+        .effective_env(key, workspace)
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
+    values
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+#[test]
+fn env_of_a_repo_is_set_and_removed() {
+    let mut project = project_with_backend();
+
+    project
+        .set_repo_env("backend", "PORT", Some("9008"))
+        .unwrap();
+    assert_eq!(
+        env_of(&project, "backend", "any"),
+        pairs(&[("PORT", "9008")])
+    );
+
+    project.set_repo_env("backend", "PORT", None).unwrap();
+    assert!(project.effective_env("backend", "any").is_empty());
+    let yaml = serde_saphyr::to_string(&project).unwrap();
+    assert!(!yaml.contains("env:"), "{yaml}");
+}
+
+#[test]
+fn env_of_a_workspace_overrides_and_extends_the_one_of_the_repo() {
+    let mut project = project_with_backend();
+    project
+        .set_repo_env("backend", "PORT", Some("9008"))
+        .unwrap();
+    project
+        .set_repo_env("backend", "DB_PORT", Some("5432"))
+        .unwrap();
+
+    project
+        .set_workspace_env("feat-login", "backend", "PORT", Some("9009"))
+        .unwrap();
+    project
+        .set_workspace_env("feat-login", "backend", "EXTRA", Some("1"))
+        .unwrap();
+
+    assert_eq!(
+        env_of(&project, "backend", "feat-login"),
+        pairs(&[("PORT", "9009"), ("DB_PORT", "5432"), ("EXTRA", "1")])
+    );
+    assert_eq!(
+        env_of(&project, "backend", "feat-other"),
+        pairs(&[("PORT", "9008"), ("DB_PORT", "5432")])
+    );
+}
+
+#[test]
+fn removing_the_last_env_of_a_workspace_drops_its_entry() {
+    let mut project = project_with_backend();
+    project
+        .set_workspace_env("feat-login", "backend", "PORT", Some("9009"))
+        .unwrap();
+
+    project
+        .set_workspace_env("feat-login", "backend", "PORT", None)
+        .unwrap();
+
+    assert!(project.workspaces.is_empty());
+}
+
+#[test]
+fn a_workspace_with_env_keeps_its_entry_when_its_run_command_is_removed() {
+    let mut project = project_with_backend();
+    project
+        .set_workspace_run("feat-login", "backend", Some("uv run main.py"))
+        .unwrap();
+    project
+        .set_workspace_env("feat-login", "backend", "PORT", Some("9009"))
+        .unwrap();
+
+    project
+        .set_workspace_run("feat-login", "backend", None)
+        .unwrap();
+
+    assert_eq!(
+        env_of(&project, "backend", "feat-login"),
+        pairs(&[("PORT", "9009")])
+    );
+}
+
+fn env_refusal(result: octotask_core::Result<()>) -> (String, &'static str) {
+    match result {
+        Err(Error::InvalidEnv { name, reason, .. }) => (name, reason),
+        other => panic!("expected InvalidEnv, got {other:?}"),
+    }
+}
+
+#[test]
+fn env_names_and_values_are_checked() {
+    let mut project = project_with_backend();
+    let before = project.clone();
+    let bad_name = "must start with a letter or `_` and contain only letters, digits and `_`";
+
+    for name in ["1PORT", "MY-PORT", ""] {
+        let refusals = [
+            project.set_repo_env("backend", name, Some("1")),
+            project.set_workspace_env("feat-login", "backend", name, Some("1")),
+        ];
+        for refusal in refusals {
+            assert_eq!(env_refusal(refusal), (name.to_string(), bad_name));
+        }
+    }
+    let bad_values = [
+        ("a\nb", "must not contain a newline or a NUL character"),
+        ("a\0b", "must not contain a newline or a NUL character"),
+        ("{{ workspace.name", "has `{{` without `}}`"),
+        ("{{ repo.backend.env.PORT }}", "uses an unknown variable"),
+        ("{{ repos.backend.PORT }}", "uses an unknown variable"),
+        ("{{}}", "uses an unknown variable"),
+    ];
+    for (value, reason) in bad_values {
+        let refusals = [
+            project.set_repo_env("backend", "PORT", Some(value)),
+            project.set_workspace_env("feat-login", "backend", "PORT", Some(value)),
+        ];
+        for refusal in refusals {
+            assert_eq!(
+                env_refusal(refusal),
+                ("PORT".to_string(), reason),
+                "{value:?}"
+            );
+        }
+    }
+    assert_eq!(project, before);
+}
+
+#[test]
+fn env_values_may_use_every_known_variable_and_plain_braces() {
+    let mut project = project_with_backend();
+
+    for value in [
+        "{{project.name}}-{{ workspace.name }}-{{workspace.slug}}",
+        "http://localhost:{{repos.backend.env.PORT}}",
+        "{{ repos.nope.env.LATER }}",
+        "{a} } {",
+        "",
+    ] {
+        project
+            .set_repo_env("backend", "VALUE", Some(value))
+            .unwrap_or_else(|error| panic!("{value:?}: {error}"));
+    }
+}
+
+#[test]
+fn env_of_an_unknown_repo_is_refused() {
+    let mut project = project_with_backend();
+
+    let errors = [
+        project.set_repo_env("nope", "PORT", Some("1")),
+        project.set_workspace_env("feat-login", "nope", "PORT", Some("1")),
+    ];
+    for err in errors.map(Result::unwrap_err) {
+        assert!(matches!(err, Error::RepoNotFound(_)), "{err:?}");
+    }
+    assert!(project.workspaces.is_empty());
+}
+
+#[test]
+fn removing_a_repo_drops_its_env_in_every_workspace() {
+    let mut project = project_with_backend();
+    project
+        .set_workspace_env("feat-login", "backend", "PORT", Some("9009"))
+        .unwrap();
+
+    project.remove_repo("backend").unwrap();
+
+    assert!(project.workspaces.is_empty());
+}
+
+fn log_refusal(result: octotask_core::Result<()>) -> (String, &'static str) {
+    match result {
+        Err(Error::InvalidLogPath { path, reason, .. }) => (path, reason),
+        other => panic!("expected InvalidLogPath, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_log_path_is_added_once_and_removed() {
+    let mut project = project_with_backend();
+
+    project.add_repo_log("backend", "./logs").unwrap();
+    project.add_repo_log("backend", "server.log").unwrap();
+    project.add_repo_log("backend", "./logs").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["./logs", "server.log"]);
+
+    project.remove_repo_log("backend", "./logs").unwrap();
+    project.remove_repo_log("backend", "missing.log").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["server.log"]);
+
+    for err in [
+        project.add_repo_log("nope", "logs"),
+        project.remove_repo_log("nope", "logs"),
+    ]
+    .map(Result::unwrap_err)
+    {
+        assert!(matches!(err, Error::RepoNotFound(_)), "{err:?}");
+    }
+}
+
+#[test]
+fn a_log_path_with_a_trailing_slash_is_the_same_path() {
+    let mut project = project_with_backend();
+
+    project.add_repo_log("backend", "logs/").unwrap();
+    project.add_repo_log("backend", "logs").unwrap();
+    project.add_repo_log("backend", "logs//").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["logs"]);
+
+    project.remove_repo_log("backend", "logs/").unwrap();
+    assert!(project.repos["backend"].logs.is_empty());
+    assert_eq!(
+        log_refusal(project.add_repo_log("backend", "//")),
+        ("//".to_string(), "must be relative to the checkout")
+    );
+}
+
+#[test]
+fn an_unusable_log_path_is_refused() {
+    let mut project = project_with_backend();
+    let before = project.clone();
+
+    for (path, reason) in [
+        ("", "must not be empty"),
+        ("/var/log", "must be relative to the checkout"),
+        ("../logs", "must not contain `..`"),
+        ("logs/../../etc", "must not contain `..`"),
+        ("logs\nother", "must be on one line"),
+    ] {
+        assert_eq!(
+            log_refusal(project.add_repo_log("backend", path)),
+            (path.to_string(), reason),
+            "{path:?}"
+        );
+    }
+    project.add_repo_log("backend", "a..b/.log").unwrap();
+    project.remove_repo_log("backend", "a..b/.log").unwrap();
+    assert_eq!(project, before);
+}
+
+#[test]
+fn a_hand_written_log_path_with_a_trailing_slash_is_the_same_path() {
+    let dir = TempDir::new().unwrap();
+    let registry = Registry::new(Home::new(dir.path().to_path_buf()));
+    registry.init_project("deeptree", "main").unwrap();
+    fs::write(
+        registry.home().project_file("deeptree"),
+        "version: 1\nname: deeptree\nbase: main\nrepos:\n  backend:\n    url: git@github.com:org/backend.git\n    logs:\n    - logs/\n    - server.log\n    - logs\n",
+    )
+    .unwrap();
+
+    let mut project = registry.load_project("deeptree").unwrap();
+
+    assert_eq!(project.repos["backend"].logs, ["logs", "server.log"]);
+    project.add_repo_log("backend", "logs").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["logs", "server.log"]);
+    project.remove_repo_log("backend", "logs").unwrap();
+    assert_eq!(project.repos["backend"].logs, ["server.log"]);
+}
+
+#[test]
+fn a_project_file_with_an_unusable_log_path_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let registry = Registry::new(Home::new(dir.path().to_path_buf()));
+    registry.init_project("deeptree", "main").unwrap();
+    let file = registry.home().project_file("deeptree");
+    for path in ["/var/log", "../logs"] {
+        fs::write(
+            &file,
+            format!("version: 1\nname: deeptree\nbase: main\nrepos:\n  backend:\n    url: git@github.com:org/backend.git\n    logs:\n    - {path}\n"),
+        )
+        .unwrap();
+
+        let err = registry.load_project("deeptree").unwrap_err();
+
+        assert!(
+            matches!(&err, Error::InvalidLogPath { repo, path: refused, .. }
+                if repo == "backend" && refused == path),
+            "{err:?}"
+        );
+    }
+}
+
+#[test]
+fn a_repo_without_logs_saves_no_logs_key() {
+    let mut project = project_with_backend();
+    assert!(project.repos["backend"].logs.is_empty());
+    project.add_repo_log("backend", "logs").unwrap();
+    let yaml = serde_saphyr::to_string(&project).unwrap();
+    assert!(yaml.contains("logs:"), "{yaml}");
+
+    project.remove_repo_log("backend", "logs").unwrap();
+
+    let yaml = serde_saphyr::to_string(&project).unwrap();
+    assert!(!yaml.contains("logs"), "{yaml}");
+}
+
+#[test]
+fn ports_are_set_and_removed() {
+    let mut project = project_with_backend();
+    project.set_port("backend", Some("9005,9100-9110")).unwrap();
+    project.set_port("frontend", Some("any")).unwrap();
+    assert_eq!(project.ports["backend"], "9005,9100-9110");
+    assert_eq!(project.ports["frontend"], "any");
+
+    project.set_port("backend", None).unwrap();
+    assert!(!project.ports.contains_key("backend"));
+    project.set_port("frontend", None).unwrap();
+    let yaml = serde_saphyr::to_string(&project).unwrap();
+    assert!(!yaml.contains("ports:"), "{yaml}");
+}
+
+#[test]
+fn invalid_ports_are_refused() {
+    let mut project = project_with_backend();
+    match project.set_port("backend", Some("9010-9005")) {
+        Err(Error::InvalidPorts { name, reason }) => {
+            assert_eq!(name, "backend");
+            assert_eq!(reason, "has a range that ends before it starts");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        project.set_port("bad name", Some("any")),
+        Err(Error::InvalidName { .. })
+    ));
+    assert!(project.ports.is_empty());
 }

@@ -1,28 +1,85 @@
 # Running
 
-How `octok up` starts the repositories of a workspace together, shows their output side by side and stops them all at once.
+How `octok up` starts the repositories of a workspace together, shows their output in a pane per repository in WezTerm and Ghostty or in one stream elsewhere, and stops them all with `Ctrl-C`.
 
-## What it is for
+## How to use it
 
-A repository can say how it is started, with two shell commands: the **run command** starts it, such as `npm run dev`, and the **setup command** prepares a checkout before its first run, such as `npm ci`.
-`octok up` runs them for every repository of a [workspace](../concepts.md#workspace), shows what they print in one stream with the name of the repository in front, and stays attached until they have all ended.
-`Ctrl-C` stops every repository and every process they started.
+1. Give each repository a **run command**, and a **setup command** if a checkout needs one before its first run: `octok repo set <repo> --run 'npm run dev' --setup 'npm ci'`.
+2. Write the values the repositories share once as **env values**: `octok repo set backend --env PORT=9005`.
+   Another repository reads them with a template: `--env 'API_URL=http://localhost:{{ repos.backend.env.PORT }}'`.
+   For a port that two workspaces running at once would share, declare it once with [`octok project set --port backend=9005,9100-9110`](project.md) and read it as `{{ ports.backend }}`: `octok up` chooses a free one.
+3. Give one workspace its own command or value with `--branch <branch>`, for example a different port.
+4. Start the workspace with `octok up`, from any folder inside it, or with `octok up --branch <branch>` from anywhere.
+   In WezTerm and Ghostty each repository opens in a pane of its own, on the right.
+5. Stop everything with `Ctrl-C`, on every machine.
+6. See how each repository ended, and what it printed, with [`octok logs`](logs.md).
 
-## Setting the commands
-
-The commands belong to a [repository](../concepts.md#repository) of the project, and are set with [`octok repo set`](repo.md):
+## Options
 
 | Command | What it does |
 |---|---|
-| `octok repo set <repo> --run <command>` | Sets the run command of a repository. `--no-run` removes it. |
-| `octok repo set <repo> --setup <command>` | Sets the setup command of a repository. `--no-setup` removes it. |
-| `octok repo set <repo> --run <command> --branch <branch>` | Sets the run command for the workspace of one branch only, for example to use another port there. `--no-run --branch <branch>` goes back to the command of the repository. |
+| `octok repo set <repo> --run <command>` | Sets the run command. `--no-run` removes it. |
+| `octok repo set <repo> --setup <command>` | Sets the setup command. `--no-setup` removes it. |
+| `octok repo set <repo> --env <name>=<value>` | Sets an env value. `--no-env <name>` removes it. |
+| `octok repo set <repo> --log <path>` | Declares a log path: see [Repositories](repo.md). |
+| `... --branch <branch>` | Applies `--run`, `--no-run`, `--env` or `--no-env` to the workspace of that branch only, even before it exists. |
+| `octok up [<repo>...] [-b <branch>]` | Starts the named repositories, or every one with a run command. |
+| `octok up --inline` | Shows the output of every repository in one stream, also in WezTerm and Ghostty. |
 
-`--run` and `--setup` can be given together, and with the other options of `repo set`, except `--branch`: a workspace has its own run command only.
-Both commands are plain text for `sh`, so they can hold variables, `&&`, pipes and quotes.
-They are saved in the project file, as `run` and `setup` of the repository, and `run` under `workspaces` for a workspace: see [configuration files](../reference/configuration.md).
-They are left out of every JSON document of `octok`, which does not even say whether a repository has one; only `octok up` shows them, in the lines it prints before running each one.
-With `--branch`, the workspace does not have to exist yet: the command is used once a workspace of that branch is created.
+## Rules
+
+- **Commands** are plain `sh` text, saved in the [project file](../reference/configuration.md).
+  They run in the checkout of the repository, on the machine where it lives, with the env values in the environment.
+  `octok` prints a command only in the `$` line before running it, and never prints env values.
+- **Env values:** a name is letters, digits and `_`, not starting with a digit; a value is any text on one line.
+  Templates work only in env values; in commands, read the variable as the shell does, as in `$PORT`.
+- **Templates:** `{{ repos.<repo>.env.<name> }}`, `{{ ports.<name> }}`, `{{ project.name }}`, `{{ workspace.name }}` and `{{ workspace.slug }}`, the name in lowercase with every other character replaced by `-` (`feat/Cart.v2` gives `feat-cart-v2`).
+  An unknown variable is refused by `octok repo set`, and a value not defined in the workspace or read in a loop by `octok up`.
+- **Nothing starts unless all can:** a named repository without a run command, a missing checkout or an undefined value stops `octok up` before anything starts.
+- **Setup** runs before the run command until it succeeds once in a checkout, and again when its text changes.
+  A failed setup skips that repository only.
+- **Colors:** each command runs at a terminal of its own, 80 columns wide, that gets no input, so a program that colors only a terminal keeps its colors.
+  `TERM` is `xterm-256color` when it is unset or `dumb`.
+  The panes and a terminal show the colors; `--json`, `timeline.log` and a stdout that is not a terminal get the lines without them.
+  Without `script` on the machine of the repository, the commands print to `octok` directly, as without a terminal.
+- **Output:** without panes, each line has the repository in front, on stdout.
+  `octok`'s own lines, such as `stopping...` and how each repository ended, go to stderr.
+  `--json` prints one event per line: see [JSON output](../agents/json-output.md#octok-up).
+- **Panes:** in WezTerm and Ghostty on macOS, when stdout is a terminal and without `--json` or `--inline`, each repository opens in a pane titled with its alias or key.
+  The panes form one column on the right of the pane `octok up` runs in, in equal heights, and the focus stays where it was.
+  That pane then shows only `octok`'s own lines.
+  A pane follows the `terminal.log` of its repository, so its commands do not run in it: closing a pane stops nothing.
+  After a stop every pane closes; when the commands end by themselves, only the panes of the repositories that failed stay open, until `Ctrl-C` in them (in Ghostty, then any key).
+  If a pane cannot be opened, a `warning:` line says why and the output stays in one stream.
+- **Logs:** every run is saved on this machine, and `octok up` first prints `logs: <run folder>` on stderr.
+  [`octok logs`](logs.md) reads the run folder.
+  The files under the `--log` paths of a repository are copied there too: see [Logs](logs.md#rules).
+- **Ending:** a command that ends does not stop the others, and `octok up` returns when all have ended.
+  `Ctrl-C`, `SIGTERM` or `SIGHUP` send `SIGTERM` to every command and what it started, then `SIGKILL` after 10 seconds.
+  No process is left behind, also on [another machine](locations.md), where a command stops by itself 30 seconds after losing `octok`.
+- **Ports:** a name declared with [`octok project set --port`](project.md) gets one port per run, the same in every value that reads `{{ ports.<name> }}`.
+  `octok up` chooses only the names that the started repositories read, also through the values of other repositories.
+  A running `octok up` of the same workspace shares its ports, so `octok up frontend` beside `octok up backend` calls the port the backend got.
+  Any other port is free on the machine of every repository that reads it, and no other running `octok up` holds it, also before its service listens.
+  It tries the port of the last run of the workspace first, then the allowed ports in order; `any` picks at random between 10000 and 32767.
+  The line ``ports: backend=9100 frontend=23411`` follows `logs:` on stderr, and [`octok status --services`](status.md) lists the ports of every run.
+  With no free port, nothing starts: ``error: no free port for `backend` in 9005,9100-9110 on local, api-dev-1``.
+  The listening ports are read from `/proc/net/tcp` on Linux and with `netstat -an` elsewhere; `octok` does not forward ports.
+- **Fixed ports:** without `--port`, two workspaces running the same repository at once need different values, set with `--branch`.
+
+| Exit code | When |
+|---|---|
+| 0 | Every repository ended with status 0. |
+| 1 | A repository ended with another status, or a setup failed. |
+| 2 | Not inside a workspace and no `--branch`. |
+| 3 | Refused before the start: unknown repository or workspace, no run command, undefined value. |
+| 5 | Refused before the start: no allowed port is free. |
+| 7 | Refused before the start: `rsync` is not installed while a repository has log paths, or another machine cannot be reached. |
+| 130 | Stopped with `Ctrl-C`, `SIGTERM` or `SIGHUP`. |
+
+## Example: set the commands
+
+The backend runs on port 9005, and on 9006 in the workspace `feat-cart`:
 
 ```console
 $ octok project init shop
@@ -34,44 +91,104 @@ $ octok repo add git@github.com:acme/shop-backend.git --alias backend
 added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
 $ octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
 updated `shop-frontend (frontend)` in shop
-$ octok repo set backend --run 'PORT=9005 uv run main.py'
+$ octok repo set backend --run 'uv run main.py' --env PORT=9005
 updated `shop-backend (backend)` in shop
 $ octok branch feat/cart
 created workspace `feat-cart` in shop
 /Users/you/.octotask/workspaces/shop/feat-cart
-$ octok repo set backend --run 'PORT=9006 uv run main.py' --branch feat/cart
+$ octok repo set backend --env PORT=9006 --branch feat/cart
 updated `shop-backend` in workspace `feat-cart` of shop
-$ grep -B1 -A4 '^workspaces' "$OCTOTASK_HOME/projects/shop.yaml"
-    run: PORT=9005 uv run main.py
+$ grep -B3 -A5 '^workspaces' "$OCTOTASK_HOME/projects/shop.yaml"
+    run: uv run main.py
+    env:
+      PORT: "9005"
 workspaces:
   feat-cart:
     repos:
       shop-backend:
-        run: PORT=9006 uv run main.py
+        env:
+          PORT: "9006"
 ```
 
-The workspace `feat-cart` runs the backend on port 9006, and every other workspace on 9005.
-The override lasts until [`octok rm feat/cart`](workspaces.md) removes the workspace, or until `octok repo set backend --no-run --branch feat/cart`.
+## Example: share a value
 
-## Starting a workspace
+The frontend reads the port of the backend, so it gets `http://localhost:9006` in `feat-cart` and `http://localhost:9005` elsewhere:
+
+```console
+$ octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ repos.backend.env.PORT }}'
+updated `shop-frontend (frontend)` in shop
+$ octok repo set frontend --env 'API_KEY={{ repos.backend.env.KEY }}'
+updated `shop-frontend (frontend)` in shop
+$ octok up --branch feat/cart
+error: env `API_KEY` of repo `shop-frontend` uses `{{ repos.backend.env.KEY }}`, which is not defined
+$ octok repo set frontend --no-env API_KEY
+updated `shop-frontend (frontend)` in shop
+$ octok repo set frontend --env 'API={{ repo.backend.env.PORT }}'
+error: invalid env `API` of repo `shop-frontend`: uses an unknown variable
+```
+
+## Example: a port chosen by octok
+
+The backend listens on the port that the frontend calls, in every workspace:
 
 ```text
-octok up [<repo>...] [--branch <branch>]
+$ octok project set --port backend=9005,9100-9110
+$ octok repo set backend --env 'PORT={{ ports.backend }}'
+$ octok repo set frontend --env 'VITE_API_URL=http://127.0.0.1:{{ ports.backend }}'
+$ octok up --branch feat/cart
+logs: /Users/you/.octotask/logs/shop/feat-cart/20261211-101500
+ports: backend=9100
+backend  | Uvicorn running on http://0.0.0.0:9100
+frontend | Local: http://localhost:3000/
 ```
 
-- **Which workspace.**
-  With `--branch` (or `-b`), the workspace of that branch.
-  Without it, the workspace that contains the current folder, so you can run `octok up` from any folder inside it, and the project of that workspace, whatever `-p` says.
-  Anywhere else it is refused, with exit code 2, and tells you to pass `--branch`.
-- **Which repositories.**
-  Without `<repo>`, every repository of the workspace that has a run command, the one of the workspace when it has one.
-  With `<repo>` (a key or an alias, as many as you like), only those, and each must have a run command.
-- **Nothing starts unless all can.**
-  A named repository with no run command, a repository to start whose checkout is missing, or a workspace where no repository has a run command, is refused with exit code 3 before anything is started.
-- **Where a command runs.**
-  In the checkout of its repository in that workspace, with `sh`, on the machine where the checkout lives.
-  A repository without a run command is not started.
-  Commands read an empty stdin.
+`feat-login` was running on 9005, so `feat-cart` got 9100, and keeps it at its next run while it is free.
+
+## Example: a run
+
+`Ctrl-C` stops both repositories:
+
+```text
+$ octok up --branch feat/cart
+logs: /Users/you/.octotask/logs/shop/feat-cart/20261129-153012
+frontend | $ npm ci
+backend  | $ uv run main.py
+backend  | Uvicorn running on http://0.0.0.0:9006
+frontend | added 312 packages in 9s
+frontend | $ npm run dev -- --port 3000
+frontend | Local: http://localhost:3000/
+^Cstopping...
+backend  | stopped
+frontend | stopped
+$ echo $?
+130
+```
+
+A repository that ends by itself or fails its setup, and one still running 10 seconds after the stop, are reported like this:
+
+```text
+backend  | ended (exit status: 1)
+backend  | killed: it was still running 10 seconds after the stop
+```
+
+## Example: a run in WezTerm
+
+The two repositories have their own panes, and the pane `octok up` runs in shows how they end:
+
+```text
++---------------------------+------------------------------------------+
+| $ octok up -b feat/cart   | frontend                                 |
+| logs: /Users/you/.octotas | $ npm run dev -- --port 3000             |
+| k/logs/shop/feat-cart/202 | Local: http://localhost:3000/            |
+| 61129-153012              |                                          |
+| ^Cstopping...             +------------------------------------------+
+| backend  | stopped        | backend                                  |
+| frontend | stopped        | $ uv run main.py                         |
+|                           | Uvicorn running on http://0.0.0.0:9006   |
++---------------------------+------------------------------------------+
+```
+
+## Example: what is refused
 
 ```console
 $ cd "$OCTOTASK_HOME/workspaces/shop/feat-cart"
@@ -94,101 +211,10 @@ $ octok up
 error: not inside a workspace: pass its branch, as in `octok up --branch <branch>`
 ```
 
-## A run
-
-This is a run by hand, with the commands set as above.
-It cannot be checked by the documentation tests, because it needs a terminal and ends only when you stop it.
-The text between `^C` and the end is what `octok` prints after `Ctrl-C`.
-
-```text
-$ octok up --branch feat/cart
-frontend | $ npm ci
-backend  | $ PORT=9006 uv run main.py
-backend  | Uvicorn running on http://0.0.0.0:9006
-frontend | added 312 packages in 9s
-frontend | $ npm run dev -- --port 3000
-frontend | Local: http://localhost:3000/
-^Cstopping...
-backend  | stopped
-frontend | stopped
-$ echo $?
-130
-```
-
-### Output
-
-- Every line a repository prints, on stdout or stderr, goes to the stdout of `octok` with the alias or the key of the repository in front, padded so that the lines line up.
-- A line that starts with `$` is a command that `octok` runs, the setup or the run command, so you can tell which one is running.
-- What `octok` itself says goes to stderr: `stopping...` and the line that says how each repository ended.
-  Redirect stdout to keep only what the repositories print.
-- With `--json`, `octok up` prints one document per event instead: see [JSON output](../agents/json-output.md#octok-up).
-
-### Setup
-
-The setup command runs before the run command, in the same checkout.
-
-- It runs until it succeeds once in that checkout, and again when its text changes.
-  The text of the last setup that succeeded is kept in the git directory of the checkout, so a new workspace runs it once and the next `octok up` does not.
-- When it fails, the repository is not started, and its line says how the setup ended.
-  The other repositories go on.
-- A repository without a setup command goes straight to its run command.
-
-```text
-backend  | $ pip install -r requirements.txt
-backend  | ERROR: Could not find a version that satisfies the requirement nothing
-backend  | ended (exit status: 1)
-```
-
-## How it ends
-
-### A command that ends by itself
-
-It does not stop the others.
-`octok up` ends when every repository has ended.
-Each ending is reported on stderr:
-
-```text
-backend  | ended (exit status: 3)
-```
-
-The exit code of `octok up` is 0 when every repository ended well, and 1 when any of them failed, whatever the code it failed with.
-When a command ends, the processes it started are stopped too, so nothing it launched outlives it.
-
-### Ctrl-C and signals
-
-`Ctrl-C` stops every repository, prints `stopping...` once, and `octok up` then exits with code 130.
-For each repository, the command and every process it started receive `SIGTERM`, and `SIGKILL` if they are still running 10 seconds later.
-A repository that needed the `SIGKILL` is reported as `killed: it was still running 10 seconds after the stop`; the others as `stopped`.
-
-The same stop happens by itself when `octok` receives `SIGTERM` or `SIGHUP`, as when its terminal is closed, and when `octok` is killed with `SIGKILL`: the supervision of each command notices that `octok` is gone.
-No process is left behind.
-
-| Exit code | When |
-|---|---|
-| 0 | Every repository ended with status 0. |
-| 1 | At least one repository ended with another status, or a setup failed. |
-| 130 | You stopped it, or `octok` got `SIGTERM` or `SIGHUP`. |
-
-The refusals before the start have their own codes, as for any command: 2 for a usage error, 3 for something not found. They are listed in [JSON output](../agents/json-output.md).
-
-## Repositories on another machine
-
-A repository whose checkout is on [another machine](locations.md) is started there, over `ssh`, with the same setup, the same output and the same stop.
-Two more things apply:
-
-- `octok` sends a heartbeat to the machine every 2 seconds.
-  A command that has not heard from `octok` for 30 seconds stops by itself, which is what a lost connection looks like from the other machine: nothing is left running there.
-- On its side, `ssh` gives up on a machine that has not answered for 15 seconds, so `octok` does not wait for ever on a connection that died without closing.
-
-## Fixed ports
-
-`octok` does not choose ports, forward them or check them: a port is part of the command.
-Two workspaces that run the same repository at the same time need different ports, so give one of them its own command with `--branch`, as above.
-A repository on another machine listens on that machine, so use its address there.
-
 ## Related pages
 
 - [Repositories](repo.md), for `octok repo set`.
+- [Logs](logs.md), for what a run printed.
 - [Workspaces](workspaces.md), for the workspace a command runs in.
-- [JSON output](../agents/json-output.md#octok-up), for the events of `--json`.
+- [A Docker Compose per workspace](../guides/compose-per-workspace.md), for ports of services.
 - [Troubleshooting](../troubleshooting.md).

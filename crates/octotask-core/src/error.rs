@@ -19,6 +19,34 @@ pub enum Error {
     },
     #[error("invalid location `{value}`: {reason}")]
     InvalidLocation { value: String, reason: &'static str },
+    #[error("invalid env `{name}` of repo `{repo}`: {reason}")]
+    InvalidEnv {
+        repo: String,
+        name: String,
+        reason: &'static str,
+    },
+    #[error("no free port for `{name}` in {allowed} on {}", .machines.join(", "))]
+    NoFreePort {
+        name: String,
+        allowed: String,
+        machines: Vec<String>,
+    },
+    #[error("invalid ports `{name}`: {reason}")]
+    InvalidPorts { name: String, reason: &'static str },
+    #[error("invalid log path `{path}` of repo `{repo}`: {reason}")]
+    InvalidLogPath {
+        repo: String,
+        path: String,
+        reason: &'static str,
+    },
+    #[error("env `{name}` of repo `{repo}` uses `{{{{ {variable} }}}}`, which is not defined")]
+    UndefinedVariable {
+        repo: String,
+        name: String,
+        variable: String,
+    },
+    #[error("env values refer to each other in a loop: {}", .0.join(" -> "))]
+    EnvCycle(Vec<String>),
     #[error("invalid git url `{0}`")]
     InvalidUrl(String),
     #[error("cannot derive a repo key from `{0}`: choose one with `--name <key>`")]
@@ -85,6 +113,8 @@ pub enum Error {
     NothingToReview,
     #[error("repo `{0}` is given more than once: choose one pull request or one branch for it")]
     RepoChosenTwice(String),
+    #[error("{} is given more than one location", given_twice(.0))]
+    LocationGivenTwice(Option<String>),
     #[error(
         "pull request #{number} of `{repo}` comes from a fork: octok can only review a branch of the repo itself"
     )]
@@ -129,6 +159,18 @@ pub enum Error {
         "repo `{repo}` has no worktree in workspace `{workspace}`: add it with `octok checkout <branch>`"
     )]
     NoWorktree { repo: String, workspace: String },
+    #[error("workspace `{workspace}` has no run{}: start one with `octok up`", of_repo(.repo))]
+    NoRuns {
+        workspace: String,
+        repo: Option<String>,
+    },
+    /// `repo` is set when the run exists but did not start it.
+    #[error("{}", run_not_found(.workspace, .run, .repo))]
+    RunNotFound {
+        workspace: String,
+        run: String,
+        repo: Option<String>,
+    },
     #[error(
         "the dev changes of `{repo}` no longer apply to: {}\nThe branch changed the same lines, or lacks those files. `--allow-stale-dev` creates the workspace with those files as they are in git: make the dev changes again there, then run `octok dev save`.",
         .files.join(", ")
@@ -167,6 +209,8 @@ pub enum Error {
     NeedsTerminal(&'static str),
     #[error("topic `{0}` not found: list the topics with `octok docs`")]
     TopicNotFound(String),
+    #[error("cancelled")]
+    Cancelled,
 }
 
 /// What went wrong, in the few classes a caller may act on without reading the message.
@@ -181,6 +225,8 @@ pub enum ErrorKind {
     Conflict,
     /// Another machine or a program octok needs cannot be reached.
     Unreachable,
+    /// The user cancelled a question at the terminal.
+    Interrupted,
     Other,
 }
 
@@ -194,11 +240,16 @@ impl Error {
         match self {
             Self::InvalidName { .. }
             | Self::InvalidLocation { .. }
+            | Self::InvalidEnv { .. }
+            | Self::InvalidPorts { .. }
+            | Self::InvalidLogPath { .. }
+            | Self::EnvCycle(_)
             | Self::InvalidUrl(_)
             | Self::NoRepoKey(_)
             | Self::NoDefaultProject
             | Self::NothingToReview
             | Self::RepoChosenTwice(_)
+            | Self::LocationGivenTwice(_)
             | Self::NotInWorkspace(_)
             | Self::NeedsTerminal(_) => ErrorKind::Usage,
             Self::RepoNotFound(_)
@@ -211,6 +262,9 @@ impl Error {
             | Self::NothingToRun(_)
             | Self::NoRunCommand(_)
             | Self::NoWorktree { .. }
+            | Self::NoRuns { .. }
+            | Self::RunNotFound { .. }
+            | Self::UndefinedVariable { .. }
             | Self::DevFileNotFound(_)
             | Self::TopicNotFound(_) => ErrorKind::NotFound,
             Self::WorkspaceHasWork { .. } => ErrorKind::WorkAtRisk,
@@ -224,8 +278,10 @@ impl Error {
             | Self::WorkspaceOfAnotherBranch { .. }
             | Self::ReviewsOtherBranches { .. }
             | Self::WorkspaceExists { .. }
-            | Self::StaleDevChanges { .. } => ErrorKind::Conflict,
+            | Self::StaleDevChanges { .. }
+            | Self::NoFreePort { .. } => ErrorKind::Conflict,
             Self::ToolNotFound(_) | Self::Spawn { .. } | Self::Ssh { .. } => ErrorKind::Unreachable,
+            Self::Cancelled => ErrorKind::Interrupted,
             Self::UnsupportedVersion { .. }
             | Self::NameMismatch { .. }
             | Self::Parse { .. }
@@ -254,6 +310,34 @@ impl Error {
                 "invalid_location",
                 json!({"value": value, "reason": reason}),
             ),
+            Self::InvalidEnv { repo, name, reason } => (
+                "invalid_env",
+                json!({"repo": repo, "name": name, "reason": reason}),
+            ),
+            Self::NoFreePort {
+                name,
+                allowed,
+                machines,
+            } => (
+                "no_free_port",
+                json!({"name": name, "allowed": allowed, "machines": machines}),
+            ),
+            Self::InvalidPorts { name, reason } => {
+                ("invalid_ports", json!({"name": name, "reason": reason}))
+            }
+            Self::InvalidLogPath { repo, path, reason } => (
+                "invalid_log_path",
+                json!({"repo": repo, "path": path, "reason": reason}),
+            ),
+            Self::UndefinedVariable {
+                repo,
+                name,
+                variable,
+            } => (
+                "undefined_variable",
+                json!({"repo": repo, "name": name, "variable": variable}),
+            ),
+            Self::EnvCycle(chain) => ("env_cycle", json!({"chain": chain})),
             Self::InvalidUrl(url) => ("invalid_url", json!({"url": url})),
             Self::NoRepoKey(url) => ("no_repo_key", json!({"url": url})),
             Self::DuplicateRepo { key, url } => {
@@ -303,6 +387,7 @@ impl Error {
             ),
             Self::NothingToReview => ("nothing_to_review", json!({})),
             Self::RepoChosenTwice(repo) => ("repo_chosen_twice", json!({"repo": repo})),
+            Self::LocationGivenTwice(repo) => ("location_given_twice", json!({"repo": repo})),
             Self::ForkPullRequest { repo, number } => {
                 ("fork_pull_request", json!({"repo": repo, "number": number}))
             }
@@ -339,6 +424,17 @@ impl Error {
             Self::NoWorktree { repo, workspace } => {
                 ("no_worktree", json!({"repo": repo, "workspace": workspace}))
             }
+            Self::NoRuns { workspace, repo } => {
+                ("no_runs", json!({"workspace": workspace, "repo": repo}))
+            }
+            Self::RunNotFound {
+                workspace,
+                run,
+                repo,
+            } => (
+                "run_not_found",
+                json!({"workspace": workspace, "run": run, "repo": repo}),
+            ),
             Self::StaleDevChanges { repo, files } => {
                 ("stale_dev_changes", json!({"repo": repo, "files": files}))
             }
@@ -367,6 +463,7 @@ impl Error {
             ),
             Self::NeedsTerminal(command) => ("needs_terminal", json!({"command": command})),
             Self::TopicNotFound(topic) => ("topic_not_found", json!({"topic": topic})),
+            Self::Cancelled => ("cancelled", json!({})),
         }
     }
 }
@@ -391,6 +488,28 @@ fn indented(lines: &[String]) -> String {
         .map(|line| format!("  {line}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `None` is the whole workspace.
+fn given_twice(repo: &Option<String>) -> String {
+    match repo {
+        Some(repo) => format!("`{repo}`"),
+        None => "the workspace".to_string(),
+    }
+}
+
+fn of_repo(repo: &Option<String>) -> String {
+    match repo {
+        Some(key) => format!(" of repo `{key}`"),
+        None => String::new(),
+    }
+}
+
+fn run_not_found(workspace: &str, run: &str, repo: &Option<String>) -> String {
+    match repo {
+        Some(key) => format!("run `{run}` of workspace `{workspace}` did not start repo `{key}`"),
+        None => format!("workspace `{workspace}` has no run `{run}`"),
+    }
 }
 
 /// The tool's own stderr, on the lines after octok's summary.

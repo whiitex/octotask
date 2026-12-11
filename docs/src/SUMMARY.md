@@ -17,6 +17,8 @@
 - [Locations and SSH](commands/locations.md)
 - [Syncing](commands/sync.md)
 - [Running](commands/up.md)
+- [Logs](commands/logs.md)
+- [Opening in an editor](commands/open.md)
 - [Dev changes](commands/dev.md)
 - [Status](commands/status.md)
 - [Built-in documentation](commands/docs.md)
@@ -26,6 +28,7 @@
 - [A feature across several repositories](guides/multi-repo-feature.md)
 - [Reviewing a pull request](guides/review-pull-request.md)
 - [Repositories on another machine](guides/remote-machine.md)
+- [A Docker Compose per workspace](guides/compose-per-workspace.md)
 
 # For AI agents
 

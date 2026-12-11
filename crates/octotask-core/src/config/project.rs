@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+use super::env::check_env;
 use super::location::Location;
+use super::ports::Allowed;
 use crate::utils::CONFIG_VERSION;
 use crate::{Error, Result};
 
@@ -19,6 +21,9 @@ pub struct Project {
     /// Where the repos live unless they say otherwise. `None` is this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
+    /// The ports `octok up` chooses, by name: what each one allows, as `Allowed` reads it.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub ports: IndexMap<String, String>,
     #[serde(default)]
     pub repos: IndexMap<String, Repo>,
     /// Settings of the workspaces that have any, by workspace name.
@@ -44,6 +49,16 @@ pub struct Repo {
     /// Shell command that starts the repo, run in its checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    /// Environment of `setup` and `run`, by name. A value may read others through templates.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub env: IndexMap<String, String>,
+    /// Files and folders the code of the repo writes its logs to, relative to the checkout.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "canonical_log_paths"
+    )]
+    pub logs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,12 +79,18 @@ pub struct WorkspaceSettings {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceRepo {
+    /// Where the repo lives in this workspace, over every other location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
     /// Shell command that starts the repo in this workspace, instead of the repo's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
     /// The branch the repo has in this workspace, instead of the branch of the workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// Env values of the repo in this workspace, replacing or adding to the repo's own.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub env: IndexMap<String, String>,
 }
 
 impl WorkspaceSettings {
@@ -78,8 +99,12 @@ impl WorkspaceSettings {
     }
 
     fn drop_repos_without_settings(&mut self) {
-        self.repos
-            .retain(|_, repo| repo.run.is_some() || repo.branch.is_some());
+        self.repos.retain(|_, repo| {
+            repo.location.is_some()
+                || repo.run.is_some()
+                || repo.branch.is_some()
+                || !repo.env.is_empty()
+        });
     }
 }
 
@@ -92,6 +117,7 @@ impl Project {
             name: name.to_string(),
             base: base.to_string(),
             location: None,
+            ports: IndexMap::new(),
             repos: IndexMap::new(),
             workspaces: IndexMap::new(),
         })
@@ -136,6 +162,8 @@ impl Project {
                 location: None,
                 setup: None,
                 run: None,
+                env: IndexMap::new(),
+                logs: Vec::new(),
             },
         );
         Ok(key)
@@ -171,6 +199,22 @@ impl Project {
         let repo = self.repo_mut(key)?;
         validated_url_path(url)?;
         repo.url = url.trim().to_string();
+        Ok(())
+    }
+
+    /// Sets the ports allowed for `name`. `None` removes the name.
+    pub fn set_port(&mut self, name: &str, allowed: Option<&str>) -> Result<()> {
+        validate_ident("port name", name)?;
+        match allowed {
+            Some(allowed) => {
+                validate_ports(name, allowed)?;
+                self.ports
+                    .insert(name.to_string(), allowed.trim().to_string());
+            }
+            None => {
+                self.ports.shift_remove(name);
+            }
+        }
         Ok(())
     }
 
@@ -214,6 +258,35 @@ impl Project {
         Ok(())
     }
 
+    /// Sets where one repo lives in one workspace. `None` goes back to the workspace's location.
+    pub fn set_workspace_repo_location(
+        &mut self,
+        workspace: &str,
+        key: &str,
+        location: Option<Location>,
+    ) -> Result<()> {
+        validate_workspace_name(workspace)?;
+        if !self.repos.contains_key(key) {
+            return Err(Error::RepoNotFound(key.to_string()));
+        }
+        match location {
+            Some(location) => {
+                let settings = self.workspaces.entry(workspace.to_string()).or_default();
+                settings.repos.entry(key.to_string()).or_default().location = Some(location);
+            }
+            None => {
+                if let Some(settings) = self.workspaces.get_mut(workspace) {
+                    if let Some(repo) = settings.repos.get_mut(key) {
+                        repo.location = None;
+                    }
+                    settings.drop_repos_without_settings();
+                }
+                self.drop_workspace_without_settings(workspace);
+            }
+        }
+        Ok(())
+    }
+
     /// Sets the command that prepares a checkout of the repo. `None` removes it.
     pub fn set_repo_setup(&mut self, key: &str, command: Option<&str>) -> Result<()> {
         let repo = self.repo_mut(key)?;
@@ -248,6 +321,70 @@ impl Project {
                 if let Some(settings) = self.workspaces.get_mut(workspace) {
                     if let Some(repo) = settings.repos.get_mut(key) {
                         repo.run = None;
+                    }
+                    settings.drop_repos_without_settings();
+                }
+                self.drop_workspace_without_settings(workspace);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets one env value of the repo. `None` removes it.
+    pub fn set_repo_env(&mut self, key: &str, name: &str, value: Option<&str>) -> Result<()> {
+        let repo = self.repo_mut(key)?;
+        match value {
+            Some(value) => {
+                checked_env(key, name, value)?;
+                repo.env.insert(name.to_string(), value.to_string());
+            }
+            None => {
+                repo.env.shift_remove(name);
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds a log path to the repo. One that is already there is kept once.
+    pub fn add_repo_log(&mut self, key: &str, path: &str) -> Result<()> {
+        let repo = self.repo_mut(key)?;
+        let path = checked_log_path(key, path)?;
+        if !repo.logs.iter().any(|log| log == path) {
+            repo.logs.push(path.to_string());
+        }
+        Ok(())
+    }
+
+    /// Removes a log path from the repo. One that is not there is not an error.
+    pub fn remove_repo_log(&mut self, key: &str, path: &str) -> Result<()> {
+        let path = canonical_log_path(path);
+        self.repo_mut(key)?.logs.retain(|log| log != path);
+        Ok(())
+    }
+
+    /// Sets one env value of a repo in one workspace. `None` goes back to the repo's.
+    pub fn set_workspace_env(
+        &mut self,
+        workspace: &str,
+        key: &str,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<()> {
+        validate_workspace_name(workspace)?;
+        if !self.repos.contains_key(key) {
+            return Err(Error::RepoNotFound(key.to_string()));
+        }
+        match value {
+            Some(value) => {
+                checked_env(key, name, value)?;
+                let settings = self.workspaces.entry(workspace.to_string()).or_default();
+                let repo = settings.repos.entry(key.to_string()).or_default();
+                repo.env.insert(name.to_string(), value.to_string());
+            }
+            None => {
+                if let Some(settings) = self.workspaces.get_mut(workspace) {
+                    if let Some(repo) = settings.repos.get_mut(key) {
+                        repo.env.shift_remove(name);
                     }
                     settings.drop_repos_without_settings();
                 }
@@ -342,17 +479,13 @@ impl Project {
         repo.base.as_deref().unwrap_or(&self.base)
     }
 
-    /// Where a repo lives: the override of the workspace, else its own location,
-    /// else the project's, else this machine.
-    pub fn effective_location<'a>(
-        &'a self,
-        repo: &'a Repo,
-        workspace: Option<&str>,
-    ) -> &'a Location {
-        workspace
-            .and_then(|name| self.workspaces.get(name))
-            .and_then(|settings| settings.location.as_ref())
-            .or(repo.location.as_ref())
+    /// Where the repo lives: first set by itself in the workspace, the workspace, itself, the project.
+    pub fn effective_location(&self, key: &str, workspace: Option<&str>) -> &Location {
+        let settings = workspace.and_then(|name| self.workspaces.get(name));
+        settings
+            .and_then(|settings| settings.repos.get(key)?.location.as_ref())
+            .or(settings.and_then(|settings| settings.location.as_ref()))
+            .or(self.repos.get(key).and_then(|repo| repo.location.as_ref()))
             .or(self.location.as_ref())
             .unwrap_or(&LOCAL)
     }
@@ -366,6 +499,20 @@ impl Project {
             .or_else(|| self.repos.get(key)?.run.as_deref())
     }
 
+    /// Raw env values of a repo in a workspace: the workspace's replace or follow the repo's.
+    pub fn effective_env(&self, key: &str, workspace: &str) -> IndexMap<&str, &str> {
+        let own = self.repos.get(key).into_iter().flat_map(|repo| &repo.env);
+        let of_workspace = self
+            .workspaces
+            .get(workspace)
+            .and_then(|settings| settings.repos.get(key))
+            .into_iter()
+            .flat_map(|repo| &repo.env);
+        own.chain(of_workspace)
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect()
+    }
+
     /// Every machine the project can have folders on, each one once, the project's own first.
     pub fn locations(&self) -> Vec<Location> {
         let project = self.location.as_ref().unwrap_or(&LOCAL);
@@ -377,8 +524,17 @@ impl Project {
             .workspaces
             .values()
             .filter_map(|settings| settings.location.as_ref());
+        let repos_in_workspaces = self
+            .workspaces
+            .values()
+            .flat_map(|settings| settings.repos.values())
+            .filter_map(|repo| repo.location.as_ref());
         let mut locations: Vec<Location> = Vec::new();
-        for location in std::iter::once(project).chain(repos).chain(workspaces) {
+        let all = std::iter::once(project)
+            .chain(repos)
+            .chain(workspaces)
+            .chain(repos_in_workspaces);
+        for location in all {
             if !locations.contains(location) {
                 locations.push(location.clone());
             }
@@ -393,6 +549,10 @@ impl Project {
         if let Some(location) = &self.location {
             location.validate()?;
         }
+        for (name, allowed) in &self.ports {
+            validate_ident("port name", name)?;
+            validate_ports(name, allowed)?;
+        }
         for (name, settings) in &self.workspaces {
             validate_workspace_name(name)?;
             if let Some(location) = &settings.location {
@@ -405,9 +565,15 @@ impl Project {
                 if !self.repos.contains_key(key) {
                     return Err(Error::RepoNotFound(key.clone()));
                 }
+                if let Some(location) = &repo.location {
+                    location.validate()?;
+                }
                 checked_command("run command", repo.run.as_deref())?;
                 if let Some(branch) = &repo.branch {
                     validate_branch(branch)?;
+                }
+                for (name, value) in &repo.env {
+                    checked_env(key, name, value)?;
                 }
             }
         }
@@ -426,6 +592,12 @@ impl Project {
             }
             checked_command("setup command", repo.setup.as_deref())?;
             checked_command("run command", repo.run.as_deref())?;
+            for (name, value) in &repo.env {
+                checked_env(key, name, value)?;
+            }
+            for path in &repo.logs {
+                checked_log_path(key, path)?;
+            }
         }
         Ok(())
     }
@@ -512,6 +684,15 @@ fn repo_name_from_path(path: &str) -> &str {
 }
 
 /// Names used as file and directory names: project names and repo keys.
+fn validate_ports(name: &str, allowed: &str) -> Result<()> {
+    Allowed::parse(allowed)
+        .map(drop)
+        .map_err(|reason| Error::InvalidPorts {
+            name: name.to_string(),
+            reason,
+        })
+}
+
 pub(crate) fn validate_ident(kind: &'static str, value: &str) -> Result<()> {
     let fail = |reason| {
         Err(Error::InvalidName {
@@ -550,6 +731,56 @@ fn checked_command(kind: &'static str, command: Option<&str>) -> Result<Option<S
     }
 }
 
+fn checked_env(repo: &str, name: &str, value: &str) -> Result<()> {
+    check_env(name, value).map_err(|reason| Error::InvalidEnv {
+        repo: repo.to_string(),
+        name: name.to_string(),
+        reason,
+    })
+}
+
+/// `logs/` is the folder `logs`. A path of slashes only is left as it is, to be refused.
+pub(crate) fn canonical_log_path(path: &str) -> &str {
+    match path.trim_end_matches('/') {
+        "" => path,
+        trimmed => trimmed,
+    }
+}
+
+/// The log paths of a project file, canonical and each once.
+fn canonical_log_paths<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error> {
+    let mut paths: Vec<String> = Vec::new();
+    for path in Vec::<String>::deserialize(deserializer)? {
+        let path = canonical_log_path(&path);
+        if !paths.iter().any(|kept| kept == path) {
+            paths.push(path.to_string());
+        }
+    }
+    Ok(paths)
+}
+
+/// A log path stays inside the checkout, and on one line. Returns it canonical.
+fn checked_log_path<'a>(repo: &str, path: &'a str) -> Result<&'a str> {
+    let reason = if path.is_empty() {
+        "must not be empty"
+    } else if path.starts_with('/') {
+        "must be relative to the checkout"
+    } else if path.split('/').any(|part| part == "..") {
+        "must not contain `..`"
+    } else if path.contains('\n') {
+        "must be on one line"
+    } else {
+        return Ok(canonical_log_path(path));
+    };
+    Err(Error::InvalidLogPath {
+        repo: repo.to_string(),
+        path: path.to_string(),
+        reason,
+    })
+}
+
 /// A workspace is named after its branch, with `/` replaced: the name is one folder.
 fn validate_workspace_name(value: &str) -> Result<()> {
     let reason = if value.is_empty() {
@@ -567,7 +798,7 @@ fn validate_workspace_name(value: &str) -> Result<()> {
 }
 
 /// A cheap subset of `git check-ref-format --branch`, enough to catch typos early.
-pub(crate) fn validate_branch(value: &str) -> Result<()> {
+pub fn validate_branch(value: &str) -> Result<()> {
     let fail = |reason| {
         Err(Error::InvalidName {
             kind: "branch",

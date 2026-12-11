@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::fs;
 
+use indexmap::IndexMap;
 use octotask_core::{
-    CheckoutOutcome, Error, Location, NewRepo, NewWorkspace, PullOutcome, Result,
+    CheckoutOutcome, Error, Location, NewRepo, NewWorkspace, Placement, PullOutcome, Result,
     checkout_workspace, create_workspace, locate_workspace, pull_workspace, register_repo,
-    remove_workspace, review_workspace, status, workspace_path,
+    remove_workspace, remove_workspace_and_logs, review_workspace, status, workspace_path,
 };
 
 use super::{
@@ -39,7 +40,7 @@ fn review(fx: &Fixture, chosen: &[(&str, &str)]) -> Result<NewWorkspace> {
         PROJECT,
         "pr-backend-12",
         &chosen,
-        None,
+        &Placement::default(),
         false,
     )
 }
@@ -76,9 +77,15 @@ fn create_workspace_adds_one_worktree_per_repo_on_a_new_branch_from_the_latest_b
     commit_on(&fx.remote_dir("frontend"), "main", "newer main");
     commit_on(&fx.remote_dir("backend"), "develop", "newer develop");
 
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
 
     assert_eq!(path, fx.workspace_dir("feat-login"));
     for (repo, base) in [("frontend", "main"), ("backend", "develop")] {
@@ -97,7 +104,14 @@ fn create_workspace_refuses_a_branch_that_exists_on_a_remote_and_creates_nothing
         "someone else's work",
     );
 
-    let err = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap_err();
+    let err = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(
         matches!(&err, Error::BranchExists { branch, repos }
@@ -111,14 +125,27 @@ fn create_workspace_refuses_a_branch_that_exists_on_a_remote_and_creates_nothing
 #[test]
 fn create_workspace_restores_a_branch_left_in_the_cache_with_its_commits() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     commit_here(&path.join("frontend"), "local work");
     let local_head = head(&path.join("frontend"), "HEAD");
     fs::remove_dir_all(&path).unwrap();
 
-    let workspace = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    let workspace = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     assert_eq!(
         workspace.repos_with(CheckoutOutcome::Restored),
@@ -138,14 +165,27 @@ fn create_workspace_restores_a_branch_left_in_the_cache_with_its_commits() {
 #[test]
 fn create_workspace_adds_the_worktrees_missing_from_an_existing_workspace() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     commit_here(&path.join("frontend"), "local work");
     let local_head = head(&path.join("frontend"), "HEAD");
     fx.register(&fx.remote("backend"));
 
-    let workspace = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    let workspace = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     assert_eq!(workspace.repos_with(CheckoutOutcome::Created), ["backend"]);
     assert_eq!(workspace.repos_with(CheckoutOutcome::Kept), ["frontend"]);
@@ -160,10 +200,16 @@ fn create_workspace_adds_the_worktrees_missing_from_an_existing_workspace() {
 #[test]
 fn create_workspace_lets_a_plain_git_push_publish_the_new_branch() {
     let fx = fixture_with_repos(&["frontend"]);
-    let worktree = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path
-        .join("frontend");
+    let worktree = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path
+    .join("frontend");
     commit_here(&worktree, "local work");
 
     git(&worktree, &["push", "--quiet"]);
@@ -181,9 +227,23 @@ fn create_workspace_lets_a_plain_git_push_publish_the_new_branch() {
 #[test]
 fn create_workspace_refuses_an_existing_workspace() {
     let fx = fixture_with_repos(&["frontend"]);
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
-    let err = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap_err();
+    let err = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(matches!(err, Error::WorkspaceExists { .. }), "{err:?}");
 }
@@ -192,7 +252,14 @@ fn create_workspace_refuses_an_existing_workspace() {
 fn create_workspace_needs_at_least_one_repo() {
     let fx = Fixture::new();
 
-    let err = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap_err();
+    let err = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(matches!(err, Error::NoRepos(_)), "{err:?}");
 }
@@ -201,7 +268,14 @@ fn create_workspace_needs_at_least_one_repo() {
 fn create_workspace_rejects_an_invalid_branch_name() {
     let fx = fixture_with_repos(&["frontend"]);
 
-    let err = create_workspace(&fx.registry(), PROJECT, "feat login", None, false).unwrap_err();
+    let err = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(matches!(err, Error::InvalidName { .. }), "{err:?}");
 }
@@ -219,12 +293,19 @@ fn create_workspace_reports_a_base_branch_missing_on_the_remote() {
         &fx.registry(),
         PROJECT,
         &repo,
-        |_, _| true,
+        |_, _| Ok(true),
         keep_project_base,
     )
     .unwrap();
 
-    let err = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap_err();
+    let err = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(
         matches!(&err, Error::BaseNotFound { repo, base } if repo == "frontend" && base == "develop"),
@@ -239,7 +320,14 @@ fn create_workspace_undoes_the_worktrees_already_added_when_a_later_repo_fails()
     // git cannot register a worktree when `worktrees` is a file.
     fs::write(fx.cache_dir("backend").join("worktrees"), "").unwrap();
 
-    let err = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap_err();
+    let err = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(matches!(err, Error::CommandFailed { .. }), "{err:?}");
     assert!(!fx.workspace_dir("feat-login").exists());
@@ -252,7 +340,14 @@ fn checkout_workspace_takes_the_remote_branch_where_it_exists_and_the_base_elsew
     // Pushed after the clone: only a fetch at checkout time can see it.
     commit_on(&fx.remote_dir("backend"), "feat/login", "a teammate's work");
 
-    let workspace = checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    let workspace = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     assert_eq!(workspace.path, fx.workspace_dir("feat-login"));
     assert_eq!(workspace.repos_with(CheckoutOutcome::Tracked), ["backend"]);
@@ -283,7 +378,14 @@ fn checkout_workspace_takes_the_remote_branch_where_it_exists_and_the_base_elsew
 fn checkout_workspace_refuses_a_branch_that_is_on_no_remote_and_creates_nothing() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
 
-    let err = checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap_err();
+    let err = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(
         matches!(&err, Error::BranchNotFound(branch) if branch == "feat/login"),
@@ -299,14 +401,27 @@ fn checkout_workspace_refuses_a_branch_that_is_on_no_remote_and_creates_nothing(
 fn checkout_workspace_returns_a_complete_workspace_without_the_network() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
     commit_on(&fx.remote_dir("backend"), "feat/login", "a teammate's work");
-    let path = checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     for repo in ["frontend", "backend"] {
         fs::remove_dir_all(fx.remote_dir(repo)).unwrap();
     }
 
-    let workspace = checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    let workspace = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     assert_eq!(workspace.path, path);
     assert_eq!(
@@ -322,15 +437,28 @@ fn checkout_workspace_returns_a_complete_workspace_without_the_network() {
 #[test]
 fn checkout_workspace_adds_the_worktrees_missing_from_an_existing_workspace() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     let backend = fx.remote("backend");
     commit_on(&fx.remote_dir("backend"), "feat/login", "a teammate's work");
     fx.register(&backend);
     fx.register(&fx.remote("agent"));
 
-    let workspace = checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    let workspace = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     assert_eq!(workspace.repos_with(CheckoutOutcome::Kept), ["frontend"]);
     assert_eq!(workspace.repos_with(CheckoutOutcome::Tracked), ["backend"]);
@@ -356,7 +484,14 @@ fn checkout_workspace_undoes_the_branches_it_took_when_a_later_repo_fails() {
     // git cannot register a worktree when `worktrees` is a file.
     fs::write(fx.cache_dir("backend").join("worktrees"), "").unwrap();
 
-    let err = checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap_err();
+    let err = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(matches!(err, Error::CommandFailed { .. }), "{err:?}");
     assert!(!fx.workspace_dir("feat-login").exists());
@@ -367,9 +502,15 @@ fn checkout_workspace_undoes_the_branches_it_took_when_a_later_repo_fails() {
 fn a_checked_out_branch_is_pulled_and_a_branch_published_later_is_followed() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
     commit_on(&fx.remote_dir("backend"), "feat/login", "a teammate's work");
-    let path = checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     commit_on(&fx.remote_dir("backend"), "feat/login", "more work");
     commit_on(&fx.remote_dir("frontend"), "feat/login", "now here too");
 
@@ -400,9 +541,15 @@ fn a_checked_out_branch_is_pulled_and_a_branch_published_later_is_followed() {
 fn remove_workspace_accepts_a_workspace_that_was_only_checked_out() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
     commit_on(&fx.remote_dir("backend"), "feat/login", "a teammate's work");
-    let path = checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
 
     remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
 
@@ -416,7 +563,14 @@ fn remove_workspace_accepts_a_workspace_that_was_only_checked_out() {
 fn status_tells_whether_the_branch_of_a_checkout_is_on_the_remote() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
     commit_on(&fx.remote_dir("backend"), "feat/login", "a teammate's work");
-    checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     let status = status(&fx.home(), &fx.project()).unwrap();
 
@@ -433,16 +587,36 @@ fn a_workspace_is_not_shared_by_two_branches_whose_names_give_the_same_folder() 
     let fx = fixture_with_repos(&["frontend"]);
     git(&fx.remote_dir("frontend"), &["branch", "feat/login"]);
     git(&fx.remote_dir("frontend"), &["branch", "feat-login"]);
-    checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     fx.register(&fx.remote("backend"));
 
     let taken = |err: Error| {
         matches!(&err, Error::WorkspaceOfAnotherBranch { name, branch }
             if name == "feat-login" && branch == "feat/login")
     };
-    let checked_out =
-        checkout_workspace(&fx.registry(), PROJECT, "feat-login", None, false).unwrap_err();
-    let created = create_workspace(&fx.registry(), PROJECT, "feat-login", None, false).unwrap_err();
+    let checked_out = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat-login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
+    let created = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat-login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(taken(checked_out));
     assert!(taken(created));
@@ -514,14 +688,26 @@ fn review_workspace_needs_a_choice_and_only_for_repos_of_the_project() {
 #[test]
 fn a_branch_lives_in_one_workspace_at_a_time() {
     let fx = fixture_with_two_reviewable_branches();
-    let own = checkout_workspace(&fx.registry(), PROJECT, "fix/prompt", None, false)
-        .unwrap()
-        .path;
+    let own = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "fix/prompt",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
 
     let reviewed = review(&fx, &[("agent", "fix/prompt")]).unwrap_err();
     review(&fx, &[("backend", "feat/login")]).unwrap();
-    let checked_out =
-        checkout_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap_err();
+    let checked_out = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap_err();
 
     assert!(
         matches!(&reviewed, Error::BranchInUse { repo, branch, path }
@@ -608,8 +794,14 @@ fn a_review_is_remembered_so_any_command_completes_it_with_the_same_branches() {
     fs::remove_dir_all(path.join("frontend")).unwrap();
 
     let listed = status(&fx.home(), &fx.project()).unwrap();
-    let workspace =
-        checkout_workspace(&fx.registry(), PROJECT, "pr-backend-12", None, false).unwrap();
+    let workspace = checkout_workspace(
+        &fx.registry(),
+        PROJECT,
+        "pr-backend-12",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     assert_eq!(
         listed.workspaces[0].branch.as_deref(),
@@ -635,13 +827,28 @@ fn a_review_is_remembered_so_any_command_completes_it_with_the_same_branches() {
 fn a_workspace_reviews_what_it_was_made_for_and_nothing_else() {
     let fx = fixture_with_two_reviewable_branches();
     review(&fx, &[("backend", "feat/login")]).unwrap();
-    create_workspace(&fx.registry(), PROJECT, "work", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "work",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     let onto = |branch: &str, chosen: &[(&str, &str)]| {
         let chosen = chosen
             .iter()
             .map(|(repo, branch)| (repo.to_string(), branch.to_string()))
             .collect();
-        review_workspace(&fx.registry(), PROJECT, branch, &chosen, None, false).unwrap_err()
+        review_workspace(
+            &fx.registry(),
+            PROJECT,
+            branch,
+            &chosen,
+            &Placement::default(),
+            false,
+        )
+        .unwrap_err()
     };
 
     let more = review(&fx, &[("backend", "feat/login"), ("agent", "fix/prompt")]).unwrap_err();
@@ -706,9 +913,15 @@ fn remove_workspace_leaves_alone_a_branch_that_another_workspace_holds() {
 #[test]
 fn workspace_path_finds_an_existing_workspace_by_branch() {
     let fx = fixture_with_repos(&["frontend"]);
-    let created = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let created = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
 
     assert_eq!(
         workspace_path(&fx.home(), &fx.project(), "feat/login").unwrap(),
@@ -724,9 +937,15 @@ fn workspace_path_finds_an_existing_workspace_by_branch() {
 #[test]
 fn locate_workspace_recognises_any_directory_inside_a_workspace() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     let nested = path.join("frontend").join("src");
     fs::create_dir(&nested).unwrap();
     let expected = Some((PROJECT.to_string(), "feat-login".to_string()));
@@ -740,9 +959,15 @@ fn locate_workspace_recognises_any_directory_inside_a_workspace() {
 #[test]
 fn pull_workspace_fast_forwards_each_worktree_to_its_remote_branch() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     commit_on(
         &fx.remote_dir("frontend"),
         "feat/login",
@@ -771,9 +996,15 @@ fn pull_workspace_fast_forwards_each_worktree_to_its_remote_branch() {
 #[test]
 fn pull_workspace_leaves_up_to_date_and_diverged_worktrees_alone() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     git(
         &fx.remote_dir("frontend"),
         &["branch", "feat/login", "main"],
@@ -795,9 +1026,15 @@ fn pull_workspace_leaves_up_to_date_and_diverged_worktrees_alone() {
 #[test]
 fn pull_workspace_skips_repos_without_a_worktree_or_a_branch() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     git(&path.join("frontend"), &["checkout", "--quiet", "--detach"]);
     register_repo(
         &fx.registry(),
@@ -832,10 +1069,23 @@ fn pull_workspace_fails_for_an_unknown_workspace() {
 #[test]
 fn status_reports_repos_and_the_checkouts_of_every_workspace() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
-    let login = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
-    create_workspace(&fx.registry(), PROJECT, "fix/typo", None, false).unwrap();
+    let login = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "fix/typo",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     commit_here(&login.join("backend"), "add login endpoint");
 
     let status = status(&fx.home(), &fx.project()).unwrap();
@@ -920,7 +1170,7 @@ fn status_tells_a_missing_base_branch_from_a_missing_cache() {
         &fx.registry(),
         PROJECT,
         &repo,
-        |_, _| true,
+        |_, _| Ok(true),
         keep_project_base,
     )
     .unwrap();
@@ -934,7 +1184,14 @@ fn status_tells_a_missing_base_branch_from_a_missing_cache() {
 #[test]
 fn status_reports_a_broken_worktree_without_hiding_the_others() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     // The worktree no longer knows its repository.
     fs::remove_dir_all(fx.cache_dir("backend").join("worktrees")).unwrap();
 
@@ -951,9 +1208,15 @@ fn status_reports_a_broken_worktree_without_hiding_the_others() {
 #[test]
 fn remove_workspace_deletes_the_worktrees_and_their_branches() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
 
     let name = remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
 
@@ -969,15 +1232,28 @@ fn remove_workspace_deletes_the_worktrees_and_their_branches() {
         );
     }
     // The name is free again.
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 }
 
 #[test]
 fn remove_workspace_refuses_to_lose_uncommitted_or_unpushed_work() {
     let fx = fixture_with_repos(&["frontend", "backend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     fs::write(path.join("frontend").join("draft.txt"), "wip").unwrap();
     commit_here(&path.join("backend"), "local work");
     commit_here(&path.join("backend"), "more local work");
@@ -1000,11 +1276,113 @@ fn remove_workspace_refuses_to_lose_uncommitted_or_unpushed_work() {
 }
 
 #[test]
+fn removing_a_workspace_keeps_its_logs() {
+    let fx = fixture_with_repos(&["frontend"]);
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
+    let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
+    fs::create_dir_all(logs.join("run-1")).unwrap();
+
+    remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+
+    assert!(logs.join("run-1").is_dir());
+}
+
+#[test]
+fn removing_a_workspace_and_its_logs_deletes_only_its_logs() {
+    let fx = fixture_with_repos(&["frontend"]);
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
+    let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
+    fs::create_dir_all(logs.join("run-1")).unwrap();
+    let other = fx.home().workspace_logs_dir(PROJECT, "feat-other");
+    fs::create_dir_all(&other).unwrap();
+
+    let name = remove_workspace_and_logs(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+
+    assert_eq!(name, "feat-login");
+    assert!(!path.exists());
+    assert!(!logs.exists());
+    assert!(other.is_dir());
+}
+
+#[test]
+fn the_logs_a_removed_workspace_left_can_be_removed() {
+    let fx = fixture_with_repos(&["frontend"]);
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
+    remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+    let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
+    fs::create_dir_all(logs.join("run-1")).unwrap();
+
+    let name = remove_workspace_and_logs(&fx.registry(), PROJECT, "feat/login", false).unwrap();
+
+    assert_eq!(name, "feat-login");
+    assert!(!logs.exists());
+}
+
+#[test]
+fn removing_the_logs_of_a_branch_with_no_workspace_and_no_logs_is_refused() {
+    let fx = fixture_with_repos(&["frontend"]);
+
+    let error =
+        remove_workspace_and_logs(&fx.registry(), PROJECT, "feat/login", false).unwrap_err();
+
+    assert!(matches!(error, Error::WorkspaceNotFound(_)), "{error}");
+}
+
+#[test]
+fn a_refused_removal_keeps_the_logs() {
+    let fx = fixture_with_repos(&["frontend"]);
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
+    fs::write(path.join("frontend").join("draft.txt"), "wip").unwrap();
+    let logs = fx.home().workspace_logs_dir(PROJECT, "feat-login");
+    fs::create_dir_all(&logs).unwrap();
+
+    remove_workspace_and_logs(&fx.registry(), PROJECT, "feat/login", false).unwrap_err();
+
+    assert!(logs.is_dir());
+}
+
+#[test]
 fn remove_workspace_accepts_pushed_commits() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     commit_here(&path.join("frontend"), "local work");
     git(&path.join("frontend"), &["push", "--quiet"]);
 
@@ -1017,9 +1395,15 @@ fn remove_workspace_accepts_pushed_commits() {
 #[test]
 fn remove_workspace_with_force_discards_local_work() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     commit_here(&path.join("frontend"), "local work");
     fs::write(path.join("frontend").join("draft.txt"), "wip").unwrap();
     fs::write(path.join("notes.md"), "mine").unwrap();
@@ -1039,9 +1423,15 @@ fn remove_workspace_with_force_discards_local_work() {
 #[test]
 fn remove_workspace_cleans_up_after_a_folder_deleted_by_hand() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     fs::remove_dir_all(&path).unwrap();
 
     remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
@@ -1057,9 +1447,15 @@ fn remove_workspace_cleans_up_after_a_folder_deleted_by_hand() {
 #[test]
 fn remove_workspace_with_force_removes_a_broken_worktree() {
     let fx = fixture_with_repos(&["frontend"]);
-    let path = create_workspace(&fx.registry(), PROJECT, "feat/login", None, false)
-        .unwrap()
-        .path;
+    let path = create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap()
+    .path;
     fs::remove_dir_all(fx.cache_dir("frontend").join("worktrees")).unwrap();
 
     let err = remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap_err();
@@ -1083,7 +1479,10 @@ fn a_workspace_keeps_its_own_location_until_it_is_removed() {
         &fx.registry(),
         PROJECT,
         "feat/login",
-        Some(&Location::Local),
+        &Placement {
+            workspace: Some(Location::Local),
+            ..Default::default()
+        },
         false,
     )
     .unwrap();
@@ -1100,7 +1499,14 @@ fn a_workspace_keeps_its_own_location_until_it_is_removed() {
 #[test]
 fn removing_a_workspace_forgets_its_run_commands() {
     let fx = fixture_with_repos(&["frontend"]);
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     fx.registry()
         .update_project(PROJECT, |project| {
             project.set_workspace_run("feat-login", "frontend", Some("npm run dev"))
@@ -1119,7 +1525,10 @@ fn a_location_left_by_a_workspace_deleted_by_hand_is_forgotten_by_remove() {
         &fx.registry(),
         PROJECT,
         "feat/login",
-        Some(&Location::Local),
+        &Placement {
+            workspace: Some(Location::Local),
+            ..Default::default()
+        },
         false,
     )
     .unwrap()
@@ -1135,4 +1544,23 @@ fn a_location_left_by_a_workspace_deleted_by_hand_is_forgotten_by_remove() {
     remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
 
     assert!(fx.project().workspaces.is_empty());
+}
+
+/// A placement that puts only the repo `key` at `location`.
+fn repo_placed(key: &str, location: Location) -> Placement {
+    Placement {
+        repos: IndexMap::from([(key.to_string(), location)]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_placement_equal_to_the_inherited_location_saves_nothing() {
+    let fx = fixture_with_repos(&["frontend"]);
+    let placement = repo_placed("frontend", Location::Local);
+
+    create_workspace(&fx.registry(), PROJECT, "feat/login", &placement, false).unwrap();
+
+    assert!(fx.project().workspaces.is_empty());
+    assert!(fx.workspace_dir("feat-login").join("frontend").is_dir());
 }

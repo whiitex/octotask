@@ -41,16 +41,31 @@ workspaces:
 - **A teammate's branch in one command.** `octok checkout feat/login` builds the workspace of a branch that already exists.
 - **Pull requests side by side.** `octok pr review` puts each repository on the pull request or branch you choose.
 - **Isolated workspaces.** Each workspace is a set of `git worktree`s, so features stay open side by side with no stashing.
-- **One command to start everything.** `octok up` starts every repository that has a run command and stops them all at `Ctrl-C`.
+- **One command to start everything.** `octok up` starts every repository that has a run command at a terminal of its own, so its colors stay, stops them all at `Ctrl-C`, and saves what each one printed for `octok logs`.
 - **Plain git underneath.** Your own `git`, credentials, SSH config and hooks apply.
-- **Repos on other machines.** A repository can live on a VM reached over `ssh`: `octok` runs the same commands there.
+- **Repos on other machines.** A repository can live on a VM reached over `ssh`: `octok` runs the same commands there, and a new workspace can move any repository to another machine.
 - **Dev changes that follow you.** Local-only edits and files such as `.env` are saved once, put into every new workspace and kept out of every commit.
 - **Ready for coding agents.** Every command prints JSON with `--json`, and a skill teaches an agent to drive `octok`.
 
 ## Installation
 
 Requires macOS or Linux and `git` 2.37 or newer.
-`gh`, signed in, is needed only for `octok pr review`, and `ssh` only for repositories on another machine.
+`gh`, signed in, is needed only for `octok pr review`, `ssh` only for repositories on another machine, and one of `code`, `cursor`, `windsurf` or `codium` only for `octok open`.
+Repositories with log files need `rsync` on this machine, and `find` on the machine of each such repository, with `rsync` too when it lives elsewhere.
+`octok up` runs each command at a terminal with `script`, which macOS and Linux have: without it, the commands run without colors.
+
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install whiitex/tap/octok
+```
+
+With Cargo, downloading the binary with [`cargo binstall`](https://github.com/cargo-bins/cargo-binstall) or building it with [Rust](https://rustup.rs) 1.89 or newer:
+
+```sh
+cargo binstall octotask
+cargo install octotask --locked
+```
 
 From a release, for example on Apple silicon:
 
@@ -68,7 +83,7 @@ cd octotask
 make install
 ```
 
-The other platforms, the checksums and what to do after installing are on the [Installation page](https://whiitex.github.io/octotask/getting-started/installation.html).
+The other platforms, the checksums, the attestations and what to do after installing are on the [Installation page](https://whiitex.github.io/octotask/getting-started/installation.html).
 
 ## Examples
 
@@ -105,12 +120,35 @@ See [Reviewing a pull request](https://whiitex.github.io/octotask/guides/review-
 
 ```console
 $ octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
-$ octok repo set backend --run 'PORT=9005 uv run main.py'
+$ octok project set --port backend=9005,9100-9110
+$ octok repo set backend --run 'uv run main.py' --env 'PORT={{ ports.backend }}'
+$ octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ ports.backend }}'
+$ octok repo set backend --log logs
 $ octok up
+$ octok status --services
+$ octok logs
 ```
 
-Every repository with a run command starts in its checkout, after its setup command the first time, the output is shown together with the name in front, and `Ctrl-C` stops them all.
-See [Running](https://whiitex.github.io/octotask/commands/up.html).
+Every repository with a run command starts in its checkout, after its setup command the first time, and `Ctrl-C` stops them all.
+In WezTerm, and in Ghostty on macOS, each repository opens in a pane of its own on the right; elsewhere, with `--inline` or with `--json`, the output is shown together with the name in front.
+A value shared between repositories is written once and read by the others, and a workspace can override it to run beside another one.
+A port declared with `octok project set --port` is chosen by `octok up` among the allowed ones: free on every machine that uses it, the same for the backend and the frontend that calls it, and kept across runs of the workspace.
+`octok status --services` lists every `octok up` running, of every project, with its ports and machines.
+`octok project show` and `octok repo show <repo>` print the saved settings.
+Each run is saved in `~/.octotask/logs`, on this machine: `octok logs` shows how each repository ended, and `octok logs <repo>` prints what it printed.
+`octok rm` keeps the logs of a workspace, and `octok rm --logs` deletes them too.
+The files a repository writes under its log paths, such as `logs`, are copied into the run too, and `--json` documents of a repository list those paths as `logs`.
+See [Running](https://whiitex.github.io/octotask/commands/up.html) and [Logs](https://whiitex.github.io/octotask/commands/logs.html).
+
+### Opening the editors
+
+```console
+$ octok open cursor --branch feat/login
+```
+
+Every repository of the workspace opens in its own window of `code`, `cursor`, `windsurf` or `codium`, and one on another machine opens through the Remote-SSH extension of the editor.
+Pass repositories to open only those, and omit `--branch` inside a workspace.
+See [Opening in an editor](https://whiitex.github.io/octotask/commands/open.html).
 
 ### Use with AI agents
 

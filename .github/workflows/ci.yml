@@ -3,8 +3,13 @@ name: CI
 on:
   pull_request:
     branches: [main, staging]
+    # `edited` checks the title again when it changes.
+    types: [opened, edited, synchronize, reopened]
   push:
     branches: [main, staging]
+  # Weekly, so a new advisory against a dependency shows up without a pull request.
+  schedule:
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
@@ -26,8 +31,61 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
-      - name: Test the release scripts
-        run: .github/scripts/check-version-test.sh
+      - name: Test the scripts
+        run: |
+          .github/scripts/check-version-test.sh
+          .github/scripts/check-pr-title-test.sh
+          .github/scripts/homebrew-formula-test.sh
+
+  # Builds and tests with the oldest Rust the workspace declares as `rust-version`.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the rust-version of the workspace
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked | jq --exit-status --raw-output '.packages[0].rust_version')
+          rustup toolchain install "$version" --profile minimal && rustup default "$version"
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
+      - name: Test
+        run: cargo test --workspace --locked
+
+  # Licenses, advisories, banned crates and sources of the dependencies, as deny.toml sets them.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint the workflows
+        run: docker run --rm --volume "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -color
+      - name: Lint the scripts
+        run: shellcheck .github/scripts/*.sh
+
+  # The crates must still build from what crates.io receives, without the rest of the repository.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Check that the crates can be published
+        run: cargo publish --workspace --dry-run --locked
+
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the title is a Conventional Commits message
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: .github/scripts/check-pr-title.sh "$TITLE"
 
   # Every merge into main is released, so a pull request to main must carry a new version.
   version:
@@ -54,13 +112,19 @@ jobs:
       - name: Build the documentation
         run: .github/scripts/build-docs.sh
 
-  # The one check the ruleset requires: it passes when each job above passed or was skipped.
+  # The one check the ruleset requires: it passes when each job above passed, or one that runs
+  # only on pull requests was skipped.
   check:
     if: always()
-    needs: [test, version, docs]
+    needs: [test, version, docs, msrv, deny, lint, package, pr-title]
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if a job failed
-        # Without `always()` the step is skipped exactly when a job failed, and this job passes.
-        if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-        run: exit 1
+      - name: Fail unless every job passed
+        # Any other result fails: a matrix with a leg that never got a runner was neither
+        # `failure` nor `cancelled` here, and passed.
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          jq -e 'all(to_entries[]; .value.result == "success" or ((.key | IN("version", "pr-title")) and .value.result == "skipped"))' <<<"$NEEDS"

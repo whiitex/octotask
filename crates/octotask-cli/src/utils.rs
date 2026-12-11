@@ -1,17 +1,18 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
-use std::io::{self, BufRead, IsTerminal, Write};
-use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
-use std::process::{ExitCode, ExitStatus};
+use std::fs;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
+use indexmap::IndexMap;
 use octotask_core::{
     Checkout, CheckoutOutcome, Commit, DevChanges, Error, ErrorKind, FetchOutcome, NewWorkspace,
-    Project, PullOutcome, Registry, RepoResult, Result, Status, UpEvent, WorkspaceStatus,
+    Opened, Outcome, Placement, Project, PullOutcome, Registry, Repo, RepoResult, RepoRun, Result,
+    Run, RunState, Status, UpEvent, WorkspaceRepo, WorkspaceStatus, plain_text, resolve_location,
 };
 use serde::Serialize;
 use serde_json::json;
-use signal_hook::consts::SIGKILL;
 
 /// How a location on this machine is written.
 pub(crate) const LOCAL: &str = "local";
@@ -23,6 +24,8 @@ const SCHEMA: u32 = 1;
 const USAGE: u8 = 2;
 /// Exit code of a command that failed for some repos and went well for the others.
 const SOME_REPOS_FAILED: u8 = 6;
+/// The exit code of a command stopped by Ctrl-C, as a shell reports a SIGINT.
+const INTERRUPTED: u8 = 130;
 
 /// How a command says what it did: text for people, or JSON documents on stdout.
 #[derive(Debug, Clone, Copy)]
@@ -35,10 +38,15 @@ impl Output {
         Self { json }
     }
 
-    /// Whether octok may ask a question: only a person at a terminal answers one, and
-    /// who asks for JSON is not one.
+    /// Whether octok may ask a question: only a person at a terminal answers one, and sees
+    /// it on stderr, and who asks for JSON is not one.
     pub(crate) fn may_ask(self) -> bool {
-        !self.json && io::stdin().is_terminal()
+        !self.json && io::stdin().is_terminal() && io::stderr().is_terminal()
+    }
+
+    /// Whether octok prints text to a person at a terminal, who can watch panes.
+    pub(crate) fn shows_text_at_terminal(self) -> bool {
+        !self.json && io::stdout().is_terminal()
     }
 
     /// Refuses, with `--json`, a `command` that only works by asking at the terminal.
@@ -71,7 +79,7 @@ impl Output {
     pub(crate) fn failure(self, error: &Error) -> ExitCode {
         if self.json {
             print_document(&json!({"error": error}));
-        } else {
+        } else if error.kind() != ErrorKind::Interrupted {
             eprintln!("error: {error}");
         }
         ExitCode::from(match error.kind() {
@@ -81,6 +89,7 @@ impl Output {
             ErrorKind::WorkAtRisk => 4,
             ErrorKind::Conflict => 5,
             ErrorKind::Unreachable => 7,
+            ErrorKind::Interrupted => INTERRUPTED,
         })
     }
 }
@@ -119,6 +128,7 @@ pub(crate) struct ProjectDocument {
     project: String,
     base: String,
     location: String,
+    ports: IndexMap<String, String>,
     file: PathBuf,
     /// The repos cloned again where the project moved, when it did.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,6 +144,7 @@ impl ProjectDocument {
             file: registry.home().project_file(name),
             project: project.name,
             base: project.base,
+            ports: project.ports,
             repos: None,
         })
     }
@@ -157,6 +168,64 @@ impl<'a> RepoDocument<'a> {
             repo: repo_row(project, key),
         }
     }
+}
+
+/// The settings of a project, as saved in its file: commands and env values included.
+#[derive(Serialize)]
+pub(crate) struct ProjectConfig {
+    file: PathBuf,
+    config: Project,
+}
+
+impl ProjectConfig {
+    pub(crate) fn read(registry: &Registry, name: &str) -> Result<Self> {
+        Ok(Self {
+            file: registry.home().project_file(name),
+            config: registry.load_project(name)?,
+        })
+    }
+}
+
+/// The settings of a repo, and those it has in each workspace that has any.
+#[derive(Serialize)]
+pub(crate) struct RepoConfig<'a> {
+    project: &'a str,
+    key: &'a str,
+    config: &'a Repo,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    workspaces: BTreeMap<&'a str, &'a WorkspaceRepo>,
+}
+
+impl<'a> RepoConfig<'a> {
+    /// `repo` is a key or an alias.
+    pub(crate) fn new(project: &'a Project, repo: &str) -> Result<Self> {
+        let key = project.resolve_repo(repo)?;
+        let workspaces = project
+            .workspaces
+            .iter()
+            .filter_map(|(name, settings)| Some((name.as_str(), settings.repos.get(key)?)))
+            .collect();
+        Ok(Self {
+            project: &project.name,
+            key,
+            config: &project.repos[key],
+            workspaces,
+        })
+    }
+}
+
+/// `api=9100 web=23411`.
+pub(crate) fn ports_text(ports: &IndexMap<String, u16>) -> String {
+    let pairs = ports.iter().map(|(name, port)| format!("{name}={port}"));
+    pairs.collect::<Vec<_>>().join(" ")
+}
+
+/// Prints a document as YAML, for people: the format of the project file, each value on
+/// one line.
+pub(crate) fn print_yaml<T: Serialize>(document: &T) {
+    let options = serde_saphyr::ser_options! { prefer_block_scalars: false };
+    let yaml = serde_saphyr::to_string_with_options(document, options);
+    print!("{}", yaml.expect("a document always serializes"));
 }
 
 pub(crate) fn print_projects(out: Output, projects: &[String], default: Option<&str>) {
@@ -197,6 +266,10 @@ pub(crate) fn print_repos(out: Output, project: &Project) {
 
 pub(crate) fn print_fetch_report(project: &Project, report: &[RepoResult<FetchOutcome>]) {
     print_report(project, report, |_| "fetched".to_string());
+}
+
+pub(crate) fn print_open_report(project: &Project, report: &[RepoResult<Opened>]) {
+    print_report(project, report, |opened| format!("opened {}", opened.path));
 }
 
 pub(crate) fn print_pull_report(project: &Project, report: &[RepoResult<PullOutcome>]) {
@@ -283,69 +356,78 @@ fn print_report<T>(project: &Project, report: &[RepoResult<T>], describe: impl F
     }
 }
 
-/// Asks a yes/no question and reads one line. Anything but `y` or `yes` means no.
-pub(crate) fn confirm(question: &str, mut input: impl BufRead, mut output: impl Write) -> bool {
-    let mut answer = String::new();
-    let asked = write!(output, "{question} [y/N] ").and_then(|()| output.flush());
-    if asked.is_err() || input.read_line(&mut answer).is_err() {
-        return false;
-    }
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+/// Reads `--location` values, `<location>` or `<repo>=<location>`, and reaches their machines.
+pub(crate) fn placement_from(project: &Project, values: &[impl AsRef<str>]) -> Result<Placement> {
+    let flags = parse_placement(project, values)?;
+    Ok(Placement {
+        workspace: flags.workspace.map(resolve_location).transpose()?,
+        repos: flags
+            .repos
+            .into_iter()
+            .map(|(key, location)| Ok((key.to_string(), resolve_location(location)?)))
+            .collect::<Result<_>>()?,
+    })
 }
 
-/// Asks for a value, showing its default, and reads one line.
-/// `None` when the input has ended, an empty text when the answer is just Enter.
-pub(crate) fn ask(
-    question: &str,
-    default: &str,
-    mut input: impl BufRead,
-    mut output: impl Write,
-) -> Option<String> {
-    let asked = if default.is_empty() {
-        write!(output, "{question}: ")
-    } else {
-        write!(output, "{question} [{default}]: ")
-    };
-    asked.and_then(|()| output.flush()).ok()?;
-    let mut answer = String::new();
-    match input.read_line(&mut answer) {
-        Ok(read) if read > 0 => Some(answer.trim().to_string()),
-        _ => None,
+/// Checks `--location` values without reaching any machine: the repos, and no target given twice.
+pub(crate) fn parse_placement<'a>(
+    project: &'a Project,
+    values: &'a [impl AsRef<str>],
+) -> Result<PlacementFlags<'a>> {
+    let mut whole: Option<&str> = None;
+    let mut repos: Vec<(&str, &str)> = Vec::new();
+    for value in values {
+        match split_repo_location(value.as_ref()) {
+            Some((repo, location)) => {
+                let key = project.resolve_repo(repo)?;
+                if repos.iter().any(|(given, _)| *given == key) {
+                    return Err(Error::LocationGivenTwice(Some(key.to_string())));
+                }
+                repos.push((key, location));
+            }
+            None if whole.is_some() => return Err(Error::LocationGivenTwice(None)),
+            None => whole = Some(value.as_ref()),
+        }
     }
+    Ok(PlacementFlags {
+        workspace: whole,
+        repos,
+    })
 }
 
-/// What `octok up` puts in front of the lines of each repo, by repo key: the alias or
-/// the key, padded to one width.
-pub(crate) fn up_labels<'a>(
-    project: &Project,
-    repos: impl Iterator<Item = &'a str>,
-) -> HashMap<String, String> {
-    let names: Vec<(&str, &str)> = repos
-        .map(|key| (key, project.repos[key].alias.as_deref().unwrap_or(key)))
-        .collect();
-    let width = max_width(names.iter().map(|(_key, name)| *name));
-    names
-        .into_iter()
-        .map(|(key, name)| (key.to_string(), format!("{name:<width$}")))
-        .collect()
+/// `--location` values checked but not resolved: the whole workspace's, then each repo's by key.
+pub(crate) struct PlacementFlags<'a> {
+    workspace: Option<&'a str>,
+    repos: Vec<(&'a str, &'a str)>,
+}
+
+/// `<repo>=<location>`: keys, aliases and hosts have neither `=` nor `:`, and a path may.
+fn split_repo_location(value: &str) -> Option<(&str, &str)> {
+    let (repo, location) = value.split_once('=')?;
+    (!repo.contains(':')).then_some((repo, location))
 }
 
 /// The output of the repos goes to stdout, and what octok says about them to stderr.
-/// `stopping` says that the user has asked for a stop.
-pub(crate) fn print_up_event(labels: &HashMap<String, String>, event: UpEvent, stopping: bool) {
+pub(crate) fn print_up_event(labels: &HashMap<String, String>, event: UpEvent) {
     match event {
-        UpEvent::Output { repo, line } => println!("{} | {line}", labels[repo]),
-        UpEvent::Exited { repo, status } => {
-            eprintln!("{} | {}", labels[repo], how_it_ended(status, stopping));
-        }
+        UpEvent::Output { repo, line } => println!("{} | {}", labels[repo], for_stdout(line)),
+        UpEvent::Exited {
+            repo,
+            status,
+            outcome,
+        } => eprintln!("{} | {}", labels[repo], outcome.describe(status)),
+        UpEvent::Warning { message } => eprintln!("warning: {message}"),
     }
 }
 
-fn how_it_ended(status: ExitStatus, stopping: bool) -> String {
-    match (stopping, status.signal()) {
-        (true, Some(SIGKILL)) => "killed: it was still running 10 seconds after the stop".into(),
-        (true, _) => "stopped".into(),
-        (false, _) => format!("ended ({status})"),
+/// As text, how each repo ended, or what the repo `key` printed; the document never holds a log.
+pub(crate) fn print_run(out: Output, run: &Run, key: Option<&str>) -> Result<()> {
+    match key {
+        Some(key) if !out.json => copy_to_stdout(&run.terminal_log(key)),
+        _ => {
+            out.result(&run_document(run, key), |_| print_run_rows(run));
+            Ok(())
+        }
     }
 }
 
@@ -410,6 +492,121 @@ pub(crate) fn print_status(status: &Status) {
     print_orphan_caches(status);
 }
 
+/// `run.json` with the state and the paths of the run and of each repo, `key` only when given.
+fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
+    let repos: Vec<serde_json::Value> = run
+        .summary
+        .repos
+        .iter()
+        .filter(|repo| key.is_none_or(|key| repo.key == key))
+        .map(|repo| {
+            let mut document = json!(repo);
+            document["terminal"] = json!(run.terminal_log(&repo.key));
+            let has_logs = !repo.logs.is_empty();
+            document["files"] = json!(has_logs.then(|| run.files_dir(&repo.key)));
+            document
+        })
+        .collect();
+    let mut document = json!(run.summary);
+    document["repos"] = json!(repos);
+    document["state"] = json!(run.state);
+    document["path"] = json!(run.path);
+    document
+}
+
+/// `<label>  <how it ended>  <terminal log>` for each repo, then the run folder.
+fn print_run_rows(run: &Run) {
+    let repos = &run.summary.repos;
+    let labels: Vec<&str> = repos.iter().map(RepoRun::label).collect();
+    let ends: Vec<String> = repos
+        .iter()
+        .map(|repo| how_it_ended(repo, run.state))
+        .collect();
+    let label_width = max_width(labels.iter().copied());
+    let end_width = max_width(ends.iter().map(String::as_str));
+    for ((repo, label), end) in repos.iter().zip(labels).zip(ends) {
+        let terminal = run.terminal_log(&repo.key);
+        println!(
+            "{label:label_width$}  {end:end_width$}  {}",
+            terminal.display()
+        );
+    }
+    println!("{}", run.path.display());
+}
+
+/// Every live run: a line with its project, workspace and ports, then a row per repo.
+pub(crate) fn print_services(out: Output, runs: &[Run]) {
+    let runs_documents: Vec<_> = runs.iter().map(|run| run_document(run, None)).collect();
+    out.result(&json!({"runs": runs_documents}), |_| {
+        if runs.is_empty() {
+            println!("no `octok up` is running");
+        }
+        for run in runs {
+            print_service_rows(run);
+        }
+    });
+}
+
+fn print_service_rows(run: &Run) {
+    let summary = &run.summary;
+    match summary.ports.is_empty() {
+        true => println!("{}  {}", summary.project, summary.workspace),
+        false => println!(
+            "{}  {}  ports: {}",
+            summary.project,
+            summary.workspace,
+            ports_text(&summary.ports)
+        ),
+    }
+    let labels: Vec<&str> = summary.repos.iter().map(RepoRun::label).collect();
+    let label_width = max_width(labels.iter().copied());
+    let location_width = max_width(summary.repos.iter().map(|repo| repo.location.as_str()));
+    for (repo, label) in summary.repos.iter().zip(labels) {
+        println!(
+            "  {label:label_width$}  {:location_width$}  {}",
+            repo.location,
+            how_it_ended(repo, run.state)
+        );
+    }
+}
+
+/// A repo without an outcome is still running, or was when octok was killed.
+fn how_it_ended(repo: &RepoRun, state: RunState) -> String {
+    match repo.outcome {
+        None if state == RunState::Running => "running".into(),
+        None => "interrupted".into(),
+        Some(Outcome::Succeeded) => "succeeded".into(),
+        Some(Outcome::Failed) => match (repo.code, repo.signal) {
+            (Some(code), _) => format!("failed (exit code {code})"),
+            (None, Some(signal)) => format!("failed (signal {signal})"),
+            (None, None) => "failed".into(),
+        },
+        Some(Outcome::Stopped) => "stopped".into(),
+        Some(Outcome::Killed) => "killed".into(),
+    }
+}
+
+fn copy_to_stdout(path: &Path) -> Result<()> {
+    let io_error = |source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let text = fs::read_to_string(path).map_err(io_error)?;
+    io::stdout()
+        .lock()
+        .write_all(for_stdout(&text).as_bytes())
+        .map_err(io_error)
+}
+
+/// `text` as stdout shows it: with its colors only at a terminal.
+fn for_stdout(text: &str) -> std::borrow::Cow<'_, str> {
+    if io::stdout().is_terminal() {
+        text.into()
+    } else {
+        plain_text(text)
+    }
+}
+
 /// One JSON document on one line of stdout: `value` with the version of the documents.
 fn print_document<T: Serialize>(value: &T) {
     #[derive(Serialize)]
@@ -434,6 +631,7 @@ struct RepoRow<'a> {
     /// The base branch in effect: the repo's own, else the project's.
     base: &'a str,
     location: String,
+    logs: &'a [String],
 }
 
 fn repo_row<'a>(project: &'a Project, key: &'a str) -> RepoRow<'a> {
@@ -443,7 +641,8 @@ fn repo_row<'a>(project: &'a Project, key: &'a str) -> RepoRow<'a> {
         alias: repo.alias.as_deref(),
         url: &repo.url,
         base: project.effective_base(repo),
-        location: project.effective_location(repo, None).to_string(),
+        location: project.effective_location(key, None).to_string(),
+        logs: &repo.logs,
     }
 }
 

@@ -1,7 +1,10 @@
 mod docs;
 mod prompts;
+mod theme;
 mod utils;
+mod widgets;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -9,27 +12,33 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::builder::{PossibleValuesParser, TypedValueParser};
+use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
-    Error, Gh, Home, Location, NewRepo, NewWorkspace, OriginBranches, Project, Registry,
-    RepoChanges, Result, Ssh, Stopper, check_remote_branch, checkout_workspace, create_workspace,
-    dev_changes, fetch_repos, locate_workspace, pull_workspace, register_repo, remove_project,
-    remove_workspace, resolve_location, review_workspace, save_dev_changes, set_project_location,
-    set_workspace_run, start_workspace, status, unregister_repo, update_repo, workspace_name,
+    Editor, Error, Gh, Git, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
+    Placement, Project, PullRequest, Registry, RepoChanges, Result, Running, Ssh, Stopper,
+    Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch, checkout_workspace,
+    create_workspace, dev_changes, fetch_repos, find_run, live_runs, locate_workspace, open_panes,
+    open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
+    remove_workspace_and_logs, resolve_location, review_workspace, save_dev_changes,
+    set_project_location, start_workspace, status, unregister_repo, update_repo,
+    update_workspace_repo, validate_branch, workspace_name, workspace_path,
 };
 use serde_json::json;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
 use prompts::{
-    DEFAULT_BASE, RepoSettings, ask_location, ask_project_base, ask_repo_base, ask_repo_settings,
-    ask_what_to_review,
+    DEFAULT_BASE, RepoSettings, ask_location, ask_placement, ask_project_base, ask_repo_base,
+    ask_repo_settings, ask_what_to_review,
 };
 use utils::{
-    LOCAL, Output, ProjectDocument, RepoDocument, Report, confirm, print_dev_changes,
-    print_fetch_report, print_projects, print_pull_report, print_repos, print_status,
-    print_up_event, print_usage_failure, print_workspace, repo_label, report_exit_code, up_labels,
+    Output, ProjectConfig, ProjectDocument, RepoConfig, RepoDocument, Report, parse_placement,
+    placement_from, ports_text, print_dev_changes, print_fetch_report, print_open_report,
+    print_projects, print_pull_report, print_repos, print_run, print_services, print_status,
+    print_up_event, print_usage_failure, print_workspace, print_yaml, repo_label, report_exit_code,
 };
+use widgets::Spinner;
 
 /// Exit code of a command ended by Ctrl-C, as shells report it.
 const INTERRUPTED: u8 = 130;
@@ -68,10 +77,10 @@ enum Command {
     Branch {
         /// Name of the new branch
         name: String,
-        /// Machine where the whole workspace lives, whatever the repos and the project say:
-        /// `local`, `<host>` or `<host>:<path>`
+        /// Machine where the workspace lives, whatever the repos and the project say: `local`,
+        /// `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
         #[arg(long)]
-        location: Option<String>,
+        location: Vec<String>,
         /// Create the workspace even if some dev changes no longer apply: the files they
         /// are for are left as they are in git
         #[arg(long)]
@@ -82,6 +91,9 @@ enum Command {
         /// Also discard uncommitted changes and unpushed commits
         #[arg(long)]
         force: bool,
+        /// Also delete the logs of its runs, which stay otherwise
+        #[arg(long)]
+        logs: bool,
         /// Branch of the workspace
         branch: String,
     },
@@ -96,10 +108,10 @@ enum Command {
         create: bool,
         /// Branch of the workspace
         branch: String,
-        /// Machine where the whole workspace lives, whatever the repos and the project say:
-        /// `local`, `<host>` or `<host>:<path>`
+        /// Machine where the workspace lives, whatever the repos and the project say: `local`,
+        /// `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
         #[arg(long)]
-        location: Option<String>,
+        location: Vec<String>,
         /// Create the workspace even if some dev changes no longer apply: the files they
         /// are for are left as they are in git
         #[arg(long)]
@@ -112,10 +124,38 @@ enum Command {
     },
     /// Start the repos of a workspace, each with its `run` command, until Ctrl-C
     ///
-    /// Every line a repo prints is shown with the name of the repo in front. A repo
-    /// without a `run` command is not started.
+    /// In WezTerm and Ghostty each repo is shown in a pane of its own. Elsewhere every line
+    /// a repo prints is shown with the name of the repo in front. A repo without a `run`
+    /// command is not started.
     Up {
         /// Keys or aliases of the repos to start (defaults to every repo with a `run` command)
+        repos: Vec<String>,
+        /// Branch of the workspace (defaults to the workspace of the current directory)
+        #[arg(short, long)]
+        branch: Option<String>,
+        /// Show the output of every repo here, also in a terminal where octok opens a pane per repo
+        #[arg(long)]
+        inline: bool,
+    },
+    /// Show the last run of a workspace: how each repo ended and where its output is
+    Logs {
+        /// Key or alias of the repo whose output to print
+        repo: Option<String>,
+        /// Branch of the workspace (defaults to the workspace of the current directory)
+        #[arg(short, long)]
+        branch: Option<String>,
+        /// Run to show, as its folder is named (defaults to the last one)
+        #[arg(long, value_name = "ID")]
+        run: Option<String>,
+    },
+    /// Open each repo of a workspace in a window of an editor, on the machine where it lives
+    ///
+    /// A repo on another machine is opened through the editor's Remote-SSH.
+    Open {
+        /// Editor to open the repos in
+        #[arg(value_parser = editor_parser())]
+        editor: Editor,
+        /// Keys or aliases of the repos to open (defaults to every repo)
         repos: Vec<String>,
         /// Branch of the workspace (defaults to the workspace of the current directory)
         #[arg(short, long)]
@@ -128,7 +168,12 @@ enum Command {
     #[command(subcommand)]
     Pr(PrCommand),
     /// Show the project, its repos and the checkouts of every workspace
-    Status,
+    Status {
+        /// Show instead every `octok up` running now, of every project: its repos, where
+        /// they run and its ports
+        #[arg(long)]
+        services: bool,
+    },
     /// Type the passphrase of an ssh key once: `ssh-add` asks for it and keeps it
     SetSshPassphrase {
         /// Machine whose key to unlock (defaults to every other machine of the project)
@@ -159,6 +204,8 @@ enum ProjectCommand {
     },
     /// List projects
     Ls,
+    /// Print the settings of the project, as saved: commands and env values included
+    Show,
     /// Set the default project
     Use {
         /// Project to make the default
@@ -231,14 +278,20 @@ struct ReviewArgs {
     /// the order of the repos of the project)
     #[arg(long)]
     name: Option<String>,
-    /// Machine where the whole workspace lives, whatever the repos and the project say:
-    /// `local`, `<host>` or `<host>:<path>`
+    /// Machine where the workspace lives, whatever the repos and the project say: `local`,
+    /// `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
     #[arg(long)]
-    location: Option<String>,
+    location: Vec<String>,
     /// Create the workspace even if some dev changes no longer apply: the files they
     /// are for are left as they are in git
     #[arg(long)]
     allow_stale_dev: bool,
+}
+
+/// One of the editor names, as `octok open` takes it.
+fn editor_parser() -> impl TypedValueParser<Value = Editor> {
+    let names = Editor::ALL.iter().map(|editor| editor.name());
+    PossibleValuesParser::new(names).map(|name| Editor::named(&name).expect("a listed editor"))
 }
 
 /// `<repo>=<number>`, as `--pr` takes it.
@@ -247,6 +300,15 @@ fn repo_and_number(input: &str) -> std::result::Result<(String, u64), String> {
     let (repo, number) = repo_and_value(input).ok_or(expected)?;
     let number = pull_request_number(number).ok_or(expected)?;
     Ok((repo.to_string(), number))
+}
+
+/// `<name>=<value>`, as `--env` takes it. The value is everything after the first `=`.
+fn name_and_value(input: &str) -> std::result::Result<(String, String), String> {
+    let (name, value) = input
+        .split_once('=')
+        .filter(|(name, _)| !name.is_empty())
+        .ok_or("expected `<name>=<value>`, e.g. `PORT=9008`")?;
+    Ok((name.to_string(), value.to_string()))
 }
 
 /// `<repo>=<branch>`, as `--branch` takes it.
@@ -288,7 +350,14 @@ enum RepoCommand {
     },
     /// List the project's repos
     Ls,
-    /// Change the alias, the base branch, the url, the location or the commands of a repo
+    /// Print the settings of a repo, and those it has in each workspace: commands and env
+    /// values included
+    Show {
+        /// Key or alias of the repo
+        repo: String,
+    },
+    /// Change the alias, the base branch, the url, the location, the commands, the env values or
+    /// the log paths of a repo
     Set {
         /// Key or alias of the repo
         repo: String,
@@ -314,10 +383,22 @@ struct ProjectSetArgs {
     /// Go back to this machine
     #[arg(long)]
     no_location: bool,
+    /// Port that `octok up` chooses, read as `{{ports.<name>}}`, with the ports it may take,
+    /// e.g. `backend=9005,9100-9110`, or `<name>` alone for any port: can be repeated
+    #[arg(long, value_name = "NAME[=PORTS]")]
+    port: Vec<String>,
+    /// Remove a port: can be repeated
+    #[arg(long, value_name = "NAME")]
+    no_port: Vec<String>,
 }
 
 #[derive(Args)]
 #[group(required = true, multiple = true)]
+#[command(group(
+    ArgGroup::new("workspace_change")
+        .multiple(true)
+        .args(["run", "no_run", "env", "no_env"])
+))]
 struct RepoSetArgs {
     /// Short name accepted wherever the key is, e.g. `frontend`
     #[arg(long, conflicts_with = "no_alias")]
@@ -347,18 +428,32 @@ struct RepoSetArgs {
     #[arg(long)]
     no_setup: bool,
     /// Shell command that `octok up` runs in the checkout to start the repo
-    #[arg(long, group = "run_change")]
+    #[arg(long, conflicts_with = "no_run")]
     run: Option<String>,
     /// Remove the run command
-    #[arg(long, group = "run_change")]
+    #[arg(long)]
     no_run: bool,
-    /// Change the run command in the workspace of this branch only
+    /// Env value of the setup and run commands, e.g. `PORT=9008`: can be repeated. A value can
+    /// read others, e.g. `{{repos.backend.env.PORT}}`
+    #[arg(long, value_name = "NAME=VALUE", value_parser = name_and_value)]
+    env: Vec<(String, String)>,
+    /// Remove an env value: can be repeated
+    #[arg(long, value_name = "NAME")]
+    no_env: Vec<String>,
+    /// File or folder the code of the repo writes its logs to, relative to the checkout: octok up
+    /// copies what changes there. Can be repeated
+    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
+    log: Vec<String>,
+    /// Stop copying a log path: can be repeated
+    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
+    no_log: Vec<String>,
+    /// Change the run command and the env values in the workspace of this branch only
     #[arg(
         long,
-        requires = "run_change",
+        requires = "workspace_change",
         conflicts_with_all = [
             "alias", "no_alias", "base", "no_base", "url", "location", "no_location", "setup",
-            "no_setup",
+            "no_setup", "log", "no_log",
         ]
     )]
     branch: Option<String>,
@@ -366,7 +461,13 @@ struct RepoSetArgs {
 
 impl RepoSetArgs {
     /// `location` is `--location` once resolved.
-    fn changes<'a>(&'a self, location: Option<&'a Location>) -> RepoChanges<'a> {
+    /// `env` is [`Self::env_changes`], `logs` is [`Self::log_changes`].
+    fn changes<'a>(
+        &'a self,
+        location: Option<&'a Location>,
+        env: &'a [(&'a str, Option<&'a str>)],
+        logs: &'a [(&'a str, bool)],
+    ) -> RepoChanges<'a> {
         RepoChanges {
             alias: optional_change(self.alias.as_deref(), self.no_alias),
             base: optional_change(self.base.as_deref(), self.no_base),
@@ -374,7 +475,26 @@ impl RepoSetArgs {
             location: optional_change(location, self.no_location),
             setup: optional_change(self.setup.as_deref(), self.no_setup),
             run: optional_change(self.run.as_deref(), self.no_run),
+            env,
+            logs,
         }
+    }
+
+    /// `--env` and `--no-env`, as the core takes them: `None` removes a value.
+    fn env_changes(&self) -> Vec<(&str, Option<&str>)> {
+        let set = self
+            .env
+            .iter()
+            .map(|(name, value)| (name.as_str(), Some(value.as_str())));
+        let removed = self.no_env.iter().map(|name| (name.as_str(), None));
+        set.chain(removed).collect()
+    }
+
+    /// `--log` and `--no-log`, as the core takes them: `true` adds a path.
+    fn log_changes(&self) -> Vec<(&str, bool)> {
+        let added = self.log.iter().map(|path| (path.as_str(), true));
+        let removed = self.no_log.iter().map(|path| (path.as_str(), false));
+        added.chain(removed).collect()
     }
 }
 
@@ -437,6 +557,10 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
         Command::Project(ProjectCommand::Set { changes }) => {
             return set_project(&registry, &resolve_project()?, &changes, out);
         }
+        Command::Project(ProjectCommand::Show) => {
+            let config = ProjectConfig::read(&registry, &resolve_project()?)?;
+            out.result(&config, print_yaml);
+        }
         Command::SetSshPassphrase { host } => {
             out.needs_terminal("octok set-ssh-passphrase")?;
             set_ssh_passphrase(&registry, host, resolve_project)?;
@@ -451,7 +575,7 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
         } => {
             let workspace = WorkspaceRequest {
                 branch: &branch,
-                location: location.as_deref(),
+                location: &location,
                 allow_stale_dev,
                 open: create_workspace,
             };
@@ -465,7 +589,7 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
         } => {
             let workspace = WorkspaceRequest {
                 branch: &branch,
-                location: location.as_deref(),
+                location: &location,
                 allow_stale_dev,
                 open: if create {
                     create_workspace
@@ -475,9 +599,18 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             };
             open(&registry, &resolve_project()?, &workspace, out)?
         }
-        Command::Rm { force, branch } => {
+        Command::Rm {
+            force,
+            logs,
+            branch,
+        } => {
             let project_name = resolve_project()?;
-            let name = remove_workspace(&registry, &project_name, &branch, force)?;
+            let remove = if logs {
+                remove_workspace_and_logs
+            } else {
+                remove_workspace
+            };
+            let name = remove(&registry, &project_name, &branch, force)?;
             let document = json!({"project": project_name, "removed": name});
             out.result(&document, |_| {
                 println!("removed workspace `{name}` from {project_name}");
@@ -505,10 +638,46 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             let saved = dev_changes(registry.home(), &project, &as_strs(&repos))?;
             print_dev_changes(out, &project, &saved, true);
         }
-        Command::Up { repos, branch } => {
-            return up(&registry, explicit_project, branch.as_deref(), &repos, out);
+        Command::Up {
+            repos,
+            branch,
+            inline,
+        } => {
+            return up(
+                &registry,
+                explicit_project,
+                branch.as_deref(),
+                &repos,
+                inline,
+                out,
+            );
         }
-        Command::Status => {
+        Command::Logs { repo, branch, run } => {
+            logs(
+                &registry,
+                explicit_project,
+                branch.as_deref(),
+                repo.as_deref(),
+                run.as_deref(),
+                out,
+            )?;
+        }
+        Command::Open {
+            editor,
+            repos,
+            branch,
+        } => {
+            return open_editor(
+                &registry,
+                explicit_project,
+                branch.as_deref(),
+                editor,
+                &repos,
+                out,
+            );
+        }
+        Command::Status { services: true } => print_services(out, &live_runs(registry.home())?),
+        Command::Status { services: false } => {
             let project = registry.load_project(&resolve_project()?)?;
             out.result(&status(registry.home(), &project)?, print_status);
         }
@@ -529,10 +698,10 @@ fn project(registry: &Registry, cmd: ProjectCommand, out: Output) -> Result<()> 
             let mut base = base;
             if out.may_ask() {
                 if base.is_none() {
-                    base = ask_project_base(&name)?;
+                    base = Some(ask_project_base(&name)?);
                 }
                 if location.is_none() {
-                    location = ask_location(LOCAL)?;
+                    location = ask_location("Location", &Location::Local, "default")?;
                 }
             }
             let base = base.unwrap_or_else(|| DEFAULT_BASE.to_string());
@@ -563,7 +732,9 @@ fn project(registry: &Registry, cmd: ProjectCommand, out: Output) -> Result<()> 
                 println!("default project: {name}");
             });
         }
-        ProjectCommand::Set { .. } => unreachable!("handled by `run`, which knows the project"),
+        ProjectCommand::Set { .. } | ProjectCommand::Show => {
+            unreachable!("handled by `run`, which knows the project")
+        }
         ProjectCommand::Rm { force, name } => {
             remove_project(registry, &name, force)?;
             let default = registry.default_project()?;
@@ -593,44 +764,36 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
                 base,
                 location: resolve_optional_location(location.as_deref())?,
             };
-            let may_ask = out.may_ask();
-            let project = registry.load_project(project_name)?;
-            if may_ask {
-                ask_repo_settings(&project, &url, &mut settings)?;
-            }
-            // Asked once the repo is cloned, when its branches and their dates are known.
-            let choose_base = |_key: &str, branches: &OriginBranches| {
-                may_ask.then(|| ask_repo_base(&project, branches)).flatten()
-            };
-            let repo = NewRepo {
-                url: &url,
-                key: settings.key.as_deref(),
-                base: settings.base.as_deref(),
-                alias: settings.alias.as_deref(),
-                location: settings.location.as_ref(),
-            };
-            let key = register_repo(
-                registry,
-                project_name,
-                &repo,
-                confirm_missing_base(out),
-                choose_base,
-            )?;
+            let key = add_repo(registry, project_name, &url, &mut settings, out)?;
             let project = registry.load_project(project_name)?;
             out.result(&RepoDocument::new(&project, None, &key), |_| {
                 let label = repo_label(&key, settings.alias.as_deref());
                 println!("added `{label}` to {project_name}: {url}");
-                let location = project.effective_location(&project.repos[&key], None);
+                let location = project.effective_location(&key, None);
                 if *location != Location::Local {
                     println!("cloned at {location}");
                 }
             });
         }
         RepoCommand::Ls => print_repos(out, &registry.load_project(project_name)?),
+        RepoCommand::Show { repo } => {
+            let project = registry.load_project(project_name)?;
+            out.result(&RepoConfig::new(&project, &repo)?, print_yaml);
+        }
         RepoCommand::Set { repo, changes } => {
             if let Some(branch) = &changes.branch {
-                let run = changes.run.as_deref();
-                let key = set_workspace_run(registry, project_name, &repo, branch, run)?;
+                let env = changes.env_changes();
+                let workspace_changes = WorkspaceRepoChanges {
+                    run: optional_change(changes.run.as_deref(), changes.no_run),
+                    env: &env,
+                };
+                let key = update_workspace_repo(
+                    registry,
+                    project_name,
+                    &repo,
+                    branch,
+                    &workspace_changes,
+                )?;
                 let workspace = workspace_name(branch);
                 let project = registry.load_project(project_name)?;
                 let document = RepoDocument::new(&project, Some(&workspace), &key);
@@ -644,7 +807,11 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
                 registry,
                 project_name,
                 &repo,
-                &changes.changes(location.as_ref()),
+                &changes.changes(
+                    location.as_ref(),
+                    &changes.env_changes(),
+                    &changes.log_changes(),
+                ),
                 confirm_missing_base(out),
             )?;
             let project = registry.load_project(project_name)?;
@@ -661,6 +828,57 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
         }
     }
     Ok(())
+}
+
+/// Registers the repo of `url`. At a terminal it asks for what `settings` leave out, and
+/// shows a spinner instead of git's progress while it clones.
+fn add_repo(
+    registry: &Registry,
+    project_name: &str,
+    url: &str,
+    settings: &mut RepoSettings,
+    out: Output,
+) -> Result<String> {
+    let project = registry.load_project(project_name)?;
+    let may_ask = out.may_ask();
+    let cloning = if may_ask {
+        let key = ask_repo_settings(&project, url, settings)?;
+        Some(Cloning::start(&key))
+    } else {
+        None
+    };
+    // A question ends the spinner first: it would redraw over the question.
+    let cloned = || cloning.iter().for_each(Cloning::done);
+    let allow_missing_base = |repo: &str, base: &str| {
+        cloned();
+        confirm_missing_base(out)(repo, base)
+    };
+    // Asked once the repo is cloned, when its branches and their dates are known.
+    let choose_base = |_key: &str, branches: &OriginBranches| {
+        if !may_ask {
+            return Ok(None);
+        }
+        cloned();
+        ask_repo_base(&project, branches)
+    };
+    let repo = NewRepo {
+        url,
+        key: settings.key.as_deref(),
+        base: settings.base.as_deref(),
+        alias: settings.alias.as_deref(),
+        location: settings.location.as_ref(),
+    };
+    let registered = register_repo(
+        registry,
+        project_name,
+        &repo,
+        allow_missing_base,
+        choose_base,
+    );
+    if let Some(cloning) = &cloning {
+        cloning.end(registered.as_ref().err());
+    }
+    registered
 }
 
 fn set_project(
@@ -685,6 +903,7 @@ fn set_project(
         let project = registry.load_project(project_name)?;
         cloned_again = Some(fetch_repos(registry.home(), &project));
     }
+    set_project_ports(registry, project_name, changes, out)?;
     let mut document = ProjectDocument::read(registry, project_name)?;
     document.repos = cloned_again;
     let report = document.repos.as_deref().unwrap_or_default();
@@ -694,6 +913,39 @@ fn set_project(
 }
 
 /// Warns on stderr about the repos whose remote lacks the new base.
+/// `--port` and `--no-port`, all saved or none.
+fn set_project_ports(
+    registry: &Registry,
+    project_name: &str,
+    changes: &ProjectSetArgs,
+    out: Output,
+) -> Result<()> {
+    let set = changes.port.iter().map(|port| match port.split_once('=') {
+        Some((name, allowed)) => (name, Some(allowed)),
+        None => (port.as_str(), Some("any")),
+    });
+    let removed = changes.no_port.iter().map(|name| (name.as_str(), None));
+    let ports: Vec<_> = set.chain(removed).collect();
+    if ports.is_empty() {
+        return Ok(());
+    }
+    registry.update_project(project_name, |project| {
+        ports
+            .iter()
+            .try_for_each(|(name, allowed)| project.set_port(name, *allowed))
+    })?;
+    for (name, allowed) in ports {
+        match allowed {
+            Some(allowed) => out.note(format_args!(
+                "port `{name}` of {project_name}: {}",
+                allowed.trim()
+            )),
+            None => out.note(format_args!("removed port `{name}` from {project_name}")),
+        }
+    }
+    Ok(())
+}
+
 fn set_project_base(registry: &Registry, project_name: &str, base: &str) -> Result<()> {
     let project = registry.update_project(project_name, |project| {
         project.set_base(base)?;
@@ -731,13 +983,13 @@ fn fetch(registry: &Registry, project_name: &str, out: Output) -> Result<ExitCod
 /// What `octok branch` and `octok checkout` ask for.
 struct WorkspaceRequest<'a> {
     branch: &'a str,
-    location: Option<&'a str>,
+    location: &'a [String],
     allow_stale_dev: bool,
     open: OpenWorkspace,
 }
 
 /// `create_workspace` for a new branch, `checkout_workspace` for one that exists.
-type OpenWorkspace = fn(&Registry, &str, &str, Option<&Location>, bool) -> Result<NewWorkspace>;
+type OpenWorkspace = fn(&Registry, &str, &str, &Placement, bool) -> Result<NewWorkspace>;
 
 fn open(
     registry: &Registry,
@@ -745,17 +997,50 @@ fn open(
     request: &WorkspaceRequest,
     out: Output,
 ) -> Result<()> {
-    let location = resolve_optional_location(request.location)?;
+    let project = registry.load_project(project_name)?;
+    let placement = chosen_placement(registry, &project, request.branch, request.location, out)?;
     let workspace = (request.open)(
         registry,
         project_name,
         request.branch,
-        location.as_ref(),
+        &placement,
         request.allow_stale_dev,
     )?;
     let name = workspace_name(request.branch);
     print_workspace(out, project_name, &name, &workspace);
     Ok(())
+}
+
+/// Where the repos of the workspace live: by the flags, else asked for a new one across machines.
+fn chosen_placement(
+    registry: &Registry,
+    project: &Project,
+    branch: &str,
+    flags: &[String],
+    out: Output,
+) -> Result<Placement> {
+    validate_branch(branch)?;
+    if flags.is_empty() && out.may_ask() && spans_machines(project, branch) {
+        let is_new = matches!(
+            workspace_path(registry.home(), project, branch),
+            Err(Error::WorkspaceNotFound(_))
+        );
+        if is_new {
+            return ask_placement(project, &workspace_name(branch));
+        }
+    }
+    placement_from(project, flags)
+}
+
+/// Whether the repos of the workspace of `branch` would live on more than one machine.
+fn spans_machines(project: &Project, branch: &str) -> bool {
+    let name = workspace_name(branch);
+    let mut locations = project
+        .repos
+        .keys()
+        .map(|key| project.effective_location(key, Some(&name)));
+    let first = locations.next();
+    locations.any(|location| Some(location) != first)
 }
 
 /// What to review in one repo, as asked.
@@ -780,12 +1065,20 @@ fn review(registry: &Registry, project_name: &str, args: &ReviewArgs, out: Outpu
         // A workspace is named after a branch, so the name must be one.
         Project::new(&project.name, name)?;
     }
+    // Checked before `gh` and the questions, which a wrong flag would waste.
+    parse_placement(&project, &args.location)?;
     let gh = Gh::new(registry.home().root());
     let picks = picks_from_flags(&project, args)?;
     let reviewed = if !picks.is_empty() {
         picks
             .into_iter()
-            .map(|(key, pick)| reviewed_pick(&gh, &project, key, &pick))
+            .map(|(key, pick)| {
+                let reviewed = reviewed_pick(&gh, &project, key, &pick)?;
+                if let Some(line) = pull_request_branch(&project, &reviewed) {
+                    eprintln!("{line}");
+                }
+                Ok(reviewed)
+            })
             .collect::<Result<_>>()?
     } else if out.may_ask() {
         reviewed_from_terminal(registry.home(), &project, &gh)?
@@ -803,13 +1096,13 @@ fn review(registry: &Registry, project_name: &str, args: &ReviewArgs, out: Outpu
         .into_iter()
         .map(|reviewed| (reviewed.repo, reviewed.branch))
         .collect();
-    let location = resolve_optional_location(args.location.as_deref())?;
+    let placement = chosen_placement(registry, &project, &branch, &args.location, out)?;
     let workspace = review_workspace(
         registry,
         project_name,
         &branch,
         &chosen,
-        location.as_ref(),
+        &placement,
         args.allow_stale_dev,
     )?;
     print_workspace(out, project_name, &workspace_name(&branch), &workspace);
@@ -845,16 +1138,12 @@ fn picks_from_flags<'a>(
     Ok(in_project_order)
 }
 
-/// Asks, for each repo, which pull request or branch to review. A repo with an empty
-/// answer stays on its base. An answer that cannot be reviewed is asked again.
+/// Asks, for each repo, which pull request or branch to review, again after a refused answer.
 fn reviewed_from_terminal(home: &Home, project: &Project, gh: &Gh) -> Result<Vec<Reviewed>> {
     let mut reviewed = Vec::new();
     for (key, repo) in &project.repos {
         let label = repo_label(key, repo.alias.as_deref());
-        let open = gh
-            .open_pull_requests(&repo.url)
-            .inspect_err(|error| eprintln!("cannot list the pull requests of {label}:\n{error}"))
-            .ok();
+        let open = read_pull_requests(gh, &repo.url, &label);
         let base = project.effective_base(repo);
         let answer = ask_what_to_review(&label, base, open.as_deref(), |answer| {
             let pick = match pull_request_number(answer) {
@@ -865,9 +1154,50 @@ fn reviewed_from_terminal(home: &Home, project: &Project, gh: &Gh) -> Result<Vec
             check_remote_branch(home, project, key, &reviewed.branch)?;
             Ok(reviewed)
         })?;
+        if let Some(line) = answer
+            .as_ref()
+            .and_then(|picked| pull_request_branch(project, picked))
+        {
+            widgets::info(&line);
+        }
         reviewed.extend(answer);
     }
     Ok(reviewed)
+}
+
+/// The open pull requests of the repo at `url`, read under a spinner: `None` when `gh` fails.
+fn read_pull_requests(gh: &Gh, url: &str, label: &str) -> Option<Vec<PullRequest>> {
+    let spinner = Spinner::start(&format!(
+        "Reading the pull requests of {label}{}",
+        theme::ELLIPSIS
+    ));
+    match gh.open_pull_requests(url) {
+        Ok(open) => {
+            let counted = match open.len() {
+                0 => "No open pull requests".to_string(),
+                1 => "1 open pull request".to_string(),
+                count => format!("{count} open pull requests"),
+            };
+            spinner.done(&format!("{counted} of {label}"));
+            Some(open)
+        }
+        Err(error) => {
+            spinner.failed(&format!("Cannot list the pull requests of {label}"));
+            eprintln!("{error}");
+            None
+        }
+    }
+}
+
+/// The line that says which branch the pull request of `reviewed` is, if it is one.
+fn pull_request_branch(project: &Project, reviewed: &Reviewed) -> Option<String> {
+    let number = reviewed.pull_request?;
+    let alias = project.repos[&reviewed.repo].alias.as_deref();
+    Some(format!(
+        "{}: pull request #{number} is the branch `{}`",
+        repo_label(&reviewed.repo, alias),
+        reviewed.branch
+    ))
 }
 
 /// The branch that `pick` means for the repo `key`. Reads a pull request with `gh`.
@@ -883,11 +1213,6 @@ fn reviewed_pick(gh: &Gh, project: &Project, key: &str, pick: &Pick) -> Result<R
                     number,
                 });
             }
-            eprintln!(
-                "{}: pull request #{number} is the branch `{}`",
-                repo_label(key, repo.alias.as_deref()),
-                pull_request.head_branch
-            );
             (pull_request.head_branch, Some(number))
         }
     };
@@ -931,11 +1256,13 @@ fn pull(
 /// Stays attached until every command has ended. Ctrl-C stops them all.
 ///
 /// With `--json` every event is a document on its own line, after one that says what started.
+/// With panes, this terminal shows only what octok says about the repos.
 fn up(
     registry: &Registry,
     explicit_project: Option<&str>,
     branch: Option<&str>,
     repos: &[String],
+    inline: bool,
     out: Output,
 ) -> Result<ExitCode> {
     let usage = "octok up --branch <branch>";
@@ -943,26 +1270,118 @@ fn up(
     let project = registry.load_project(&project_name)?;
     let running = start_workspace(registry.home(), &project, &workspace, &as_strs(repos))?;
     let interrupted = stop_on_signal(running.stopper());
-    let labels = up_labels(&project, running.started());
+    let labels = running.labels();
+    // First, so the lines below are printed at the width the panes leave: WezTerm loses text
+    // when it rewraps the lines of a pane that shrinks.
+    let panes = if inline {
+        None
+    } else {
+        open_panes_here(&running, out)
+    };
     let started = json!({
         "event": "started",
         "project": project_name,
         "workspace": workspace,
         "repos": running.started().collect::<Vec<_>>(),
+        "ports": running.ports(),
+        "logs": running.logs(),
     });
-    out.result(&started, |_| {});
+    out.result(&started, |_| {
+        eprintln!("logs: {}", running.logs().display());
+        if !running.ports().is_empty() {
+            eprintln!("ports: {}", ports_text(running.ports()));
+        }
+    });
+    let mut failed = Vec::new();
     let all_succeeded = running.wait(|event| {
-        out.result(&event, |event| {
-            print_up_event(&labels, *event, interrupted.load(Ordering::SeqCst));
-        });
+        if let UpEvent::Exited {
+            repo,
+            outcome: Outcome::Failed,
+            ..
+        } = event
+        {
+            failed.push(repo.to_string());
+        }
+        if panes.is_none() || !matches!(event, UpEvent::Output { .. }) {
+            out.result(&event, |event| print_up_event(&labels, *event));
+        }
     });
-    Ok(if interrupted.load(Ordering::SeqCst) {
+    let interrupted = interrupted.load(Ordering::SeqCst);
+    if let Some(panes) = panes {
+        // After a stop nothing is left to read: the panes of the failed repos stay only otherwise.
+        let keep_open: Vec<&str> = match interrupted {
+            true => Vec::new(),
+            false => failed.iter().map(String::as_str).collect(),
+        };
+        panes.close(&keep_open);
+    }
+    Ok(if interrupted {
         ExitCode::from(INTERRUPTED)
     } else if all_succeeded {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// A pane per repo, when octok shows text in a terminal that can open them.
+/// When one cannot be opened, a warning says why and the output stays merged here.
+fn open_panes_here(running: &Running, out: Output) -> Option<Panes> {
+    if !out.shows_text_at_terminal() {
+        return None;
+    }
+    let terminal = Terminal::detect()?;
+    match open_panes(terminal, running) {
+        Ok(panes) => Some(panes),
+        Err(error) => {
+            eprintln!("warning: cannot open a pane per repo: {error}");
+            None
+        }
+    }
+}
+
+/// Shows the run `run` of the workspace, or its last one; with `repo`, what that repo printed.
+fn logs(
+    registry: &Registry,
+    explicit_project: Option<&str>,
+    branch: Option<&str>,
+    repo: Option<&str>,
+    run: Option<&str>,
+    out: Output,
+) -> Result<()> {
+    let usage = "octok logs --branch <branch>";
+    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let project = registry.load_project(&project_name)?;
+    let key = repo.map(|repo| project.resolve_repo(repo)).transpose()?;
+    let run = find_run(registry.home(), &project, &workspace, run, key)?;
+    print_run(out, &run, key)
+}
+
+fn open_editor(
+    registry: &Registry,
+    explicit_project: Option<&str>,
+    branch: Option<&str>,
+    editor: Editor,
+    repos: &[String],
+    out: Output,
+) -> Result<ExitCode> {
+    let usage = "octok open <editor> --branch <branch>";
+    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let project = registry.load_project(&project_name)?;
+    let repos = open_workspace(
+        registry.home(),
+        &project,
+        &workspace,
+        editor,
+        &as_strs(repos),
+    )?;
+    let report = Report {
+        project: &project.name,
+        workspace: Some(&workspace),
+        repos,
+    };
+    out.result(&report, |report| print_open_report(&project, &report.repos));
+    Ok(report_exit_code(&report.repos))
 }
 
 /// Asks for a stop at Ctrl-C, and when octok is told to end or loses its terminal.
@@ -1072,15 +1491,52 @@ fn remember_passphrases(hosts: &[String]) -> Result<()> {
 
 /// Asks only a person at a terminal: scripts and agents get the error instead of a
 /// question nobody answers.
-fn confirm_missing_base(out: Output) -> impl FnOnce(&str, &str) -> bool {
+fn confirm_missing_base(out: Output) -> impl FnOnce(&str, &str) -> Result<bool> {
     move |repo, base| {
-        out.may_ask()
-            && confirm(
-                &format!(
-                    "branch `{base}` is not on the remote of `{repo}`.\nUse it as base anyway?"
-                ),
-                io::stdin().lock(),
-                io::stderr(),
-            )
+        if !out.may_ask() {
+            return Ok(false);
+        }
+        widgets::confirm(&format!(
+            "branch `{base}` is not on the remote of `{repo}`. Use it as base anyway?"
+        ))
+    }
+}
+
+/// The spinner of a clone, ended once by whatever comes first: a question or the end.
+struct Cloning {
+    key: String,
+    spinner: Cell<Option<Spinner>>,
+}
+
+impl Cloning {
+    fn start(key: &str) -> Self {
+        Git::never_show_progress();
+        let spinner = Spinner::start(&format!("Cloning {key}{}", theme::ELLIPSIS));
+        Self {
+            key: key.to_string(),
+            spinner: Cell::new(Some(spinner)),
+        }
+    }
+
+    fn done(&self) {
+        self.end(None);
+    }
+
+    /// The flags were checked before the clone, so only an error of git or ssh is the clone's.
+    fn end(&self, error: Option<&Error>) {
+        let Some(spinner) = self.spinner.take() else {
+            return;
+        };
+        match error {
+            None => spinner.done(&format!("Cloned {}", self.key)),
+            Some(
+                Error::CommandFailed { .. }
+                | Error::Ssh { .. }
+                | Error::Spawn { .. }
+                | Error::ToolNotFound(_)
+                | Error::UnexpectedOutput { .. },
+            ) => spinner.failed(&format!("Could not clone {}", self.key)),
+            Some(_) => spinner.clear(),
+        }
     }
 }

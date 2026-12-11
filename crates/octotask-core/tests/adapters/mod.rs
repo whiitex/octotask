@@ -1,9 +1,12 @@
 //! Tests for `src/adapters/`, one file per source file, plus the fixtures they share.
 
+mod editor;
 mod gh;
 mod git;
+mod rsync;
 mod ssh;
 mod ssh_config;
+mod terminal;
 mod utils;
 
 use std::env;

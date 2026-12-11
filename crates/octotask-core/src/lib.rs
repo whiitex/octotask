@@ -8,19 +8,22 @@ mod utils;
 mod workspaces;
 
 pub use adapters::{
-    Commit, Gh, Git, OriginBranches, PullRequest, Ssh, SshSettings, resolve_location,
-    ssh_config_hosts,
+    Commit, Editor, Gh, Git, OriginBranches, Pane, PaneSpec, PullRequest, Ssh, SshSettings,
+    Terminal, copy_files, require_rsync, resolve_location, ssh_config_hosts,
 };
 pub use config::{
-    Location, Project, Registry, Repo, WorkspaceRepo, WorkspaceSettings, repo_key_from_url,
+    Allowed, Location, Project, Registry, Repo, WorkspaceRepo, WorkspaceSettings,
+    repo_key_from_url, validate_branch,
 };
 pub use error::{Error, ErrorKind, Result};
 pub use home::Home;
 pub use workspaces::{
     Checkout, CheckoutOutcome, DevChanges, FetchOutcome, NewCheckout, NewRepo, NewWorkspace,
-    PullOutcome, RepoChanges, RepoResult, RepoStatus, Running, Status, Stopper, UpEvent,
+    Opened, Outcome, Panes, Placement, PullOutcome, RepoChanges, RepoResult, RepoRun, RepoStatus,
+    Run, RunState, RunSummary, Running, Status, Stopper, UpEvent, WorkspaceRepoChanges,
     WorkspaceStatus, check_remote_branch, checkout_workspace, create_workspace, dev_changes,
-    fetch_repos, locate_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
-    review_workspace, save_dev_changes, set_project_location, set_workspace_run, start_workspace,
-    status, unregister_repo, update_repo, workspace_name, workspace_path,
+    fetch_repos, find_run, live_runs, locate_workspace, open_panes, open_workspace, plain_text,
+    pull_workspace, register_repo, remove_project, remove_workspace, remove_workspace_and_logs,
+    review_workspace, save_dev_changes, set_project_location, start_workspace, status,
+    unregister_repo, update_repo, update_workspace_repo, workspace_name, workspace_path,
 };

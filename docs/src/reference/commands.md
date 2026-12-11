@@ -32,6 +32,8 @@ Commands:
 - [`octok checkout`](#octok-checkout): Print the path of the workspace of a branch, creating it when the branch is on a remote
 - [`octok pull`](#octok-pull): Fetch, then fast-forward each worktree of a workspace to its remote branch
 - [`octok up`](#octok-up): Start the repos of a workspace, each with its `run` command, until Ctrl-C
+- [`octok logs`](#octok-logs): Show the last run of a workspace: how each repo ended and where its output is
+- [`octok open`](#octok-open): Open each repo of a workspace in a window of an editor, on the machine where it lives
 - [`octok dev`](#octok-dev): Manage the dev changes: what every new workspace gets and no commit contains
 - [`octok pr`](#octok-pr): Work with pull requests
 - [`octok status`](#octok-status): Show the project, its repos and the checkouts of every workspace
@@ -50,6 +52,7 @@ Commands:
 
 - [`octok project init`](#octok-project-init): Create a new project and make it the default
 - [`octok project ls`](#octok-project-ls): List projects
+- [`octok project show`](#octok-project-show): Print the settings of the project, as saved: commands and env values included
 - [`octok project use`](#octok-project-use): Set the default project
 - [`octok project set`](#octok-project-set): Change the settings of the project
 - [`octok project rm`](#octok-project-rm): Delete a project, its list of repos and their clones
@@ -79,6 +82,14 @@ List projects
 Usage: octok project ls [OPTIONS]
 ```
 
+## `octok project show`
+
+Print the settings of the project, as saved: commands and env values included
+
+```text
+Usage: octok project show [OPTIONS]
+```
+
 ## `octok project use`
 
 Set the default project
@@ -96,7 +107,7 @@ Arguments:
 Change the settings of the project
 
 ```text
-Usage: octok project set [OPTIONS] <--base <BASE>|--location <LOCATION>|--no-location>
+Usage: octok project set [OPTIONS] <--base <BASE>|--location <LOCATION>|--no-location|--port <NAME[=PORTS]>|--no-port <NAME>>
 ```
 
 Options:
@@ -104,6 +115,8 @@ Options:
 - `--base <BASE>`: Default base branch for the project's repos
 - `--location <LOCATION>`: Machine where the project's repos live: `local`, `<host>` or `<host>:<path>`
 - `--no-location`: Go back to this machine
+- `--port <NAME[=PORTS]>`: Port that `octok up` chooses, read as `{{ports.<name>}}`, with the ports it may take, e.g. `backend=9005,9100-9110`, or `<name>` alone for any port: can be repeated
+- `--no-port <NAME>`: Remove a port: can be repeated
 
 ## `octok project rm`
 
@@ -133,7 +146,8 @@ Commands:
 
 - [`octok repo add`](#octok-repo-add): Register a git repo in the project and clone it
 - [`octok repo ls`](#octok-repo-ls): List the project's repos
-- [`octok repo set`](#octok-repo-set): Change the alias, the base branch, the url, the location or the commands of a repo
+- [`octok repo show`](#octok-repo-show): Print the settings of a repo, and those it has in each workspace: commands and env values included
+- [`octok repo set`](#octok-repo-set): Change the alias, the base branch, the url, the location, the commands, the env values or the log paths of a repo
 - [`octok repo rm`](#octok-repo-rm): Unregister a repo, given by key or alias, and delete its clone
 
 ## `octok repo add`
@@ -163,12 +177,24 @@ List the project's repos
 Usage: octok repo ls [OPTIONS]
 ```
 
-## `octok repo set`
+## `octok repo show`
 
-Change the alias, the base branch, the url, the location or the commands of a repo
+Print the settings of a repo, and those it has in each workspace: commands and env values included
 
 ```text
-Usage: octok repo set [OPTIONS] <--alias <ALIAS>|--no-alias|--base <BASE>|--no-base|--url <URL>|--location <LOCATION>|--no-location|--setup <SETUP>|--no-setup|--run <RUN>|--no-run|--branch <BRANCH>> <REPO>
+Usage: octok repo show [OPTIONS] <REPO>
+```
+
+Arguments:
+
+- `<REPO>`: Key or alias of the repo
+
+## `octok repo set`
+
+Change the alias, the base branch, the url, the location, the commands, the env values or the log paths of a repo
+
+```text
+Usage: octok repo set [OPTIONS] <--alias <ALIAS>|--no-alias|--base <BASE>|--no-base|--url <URL>|--location <LOCATION>|--no-location|--setup <SETUP>|--no-setup|--run <RUN>|--no-run|--env <NAME=VALUE>|--no-env <NAME>|--log <PATH>|--no-log <PATH>|--branch <BRANCH>> <REPO>
 ```
 
 Arguments:
@@ -188,7 +214,11 @@ Options:
 - `--no-setup`: Remove the setup command
 - `--run <RUN>`: Shell command that `octok up` runs in the checkout to start the repo
 - `--no-run`: Remove the run command
-- `--branch <BRANCH>`: Change the run command in the workspace of this branch only
+- `--env <NAME=VALUE>`: Env value of the setup and run commands, e.g. `PORT=9008`: can be repeated. A value can read others, e.g. `{{repos.backend.env.PORT}}`
+- `--no-env <NAME>`: Remove an env value: can be repeated
+- `--log <PATH>`: File or folder the code of the repo writes its logs to, relative to the checkout: octok up copies what changes there. Can be repeated
+- `--no-log <PATH>`: Stop copying a log path: can be repeated
+- `--branch <BRANCH>`: Change the run command and the env values in the workspace of this branch only
 
 ## `octok repo rm`
 
@@ -227,7 +257,7 @@ Arguments:
 
 Options:
 
-- `--location <LOCATION>`: Machine where the whole workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`
+- `--location <LOCATION>`: Machine where the workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
 - `--allow-stale-dev`: Create the workspace even if some dev changes no longer apply: the files they are for are left as they are in git
 
 ## `octok rm`
@@ -245,6 +275,7 @@ Arguments:
 Options:
 
 - `--force`: Also discard uncommitted changes and unpushed commits
+- `--logs`: Also delete the logs of its runs, which stay otherwise
 
 ## `octok checkout`
 
@@ -265,7 +296,7 @@ Arguments:
 Options:
 
 - `-b`: Create a new branch, like `octok branch`
-- `--location <LOCATION>`: Machine where the whole workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`
+- `--location <LOCATION>`: Machine where the workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
 - `--allow-stale-dev`: Create the workspace even if some dev changes no longer apply: the files they are for are left as they are in git
 
 ## `octok pull`
@@ -284,7 +315,8 @@ Arguments:
 
 Start the repos of a workspace, each with its `run` command, until Ctrl-C
 
-Every line a repo prints is shown with the name of the repo in front.
+In WezTerm and Ghostty each repo is shown in a pane of its own.
+Elsewhere every line a repo prints is shown with the name of the repo in front.
 A repo without a `run` command is not started.
 
 ```text
@@ -294,6 +326,43 @@ Usage: octok up [OPTIONS] [REPOS]...
 Arguments:
 
 - `[REPOS]...`: Keys or aliases of the repos to start (defaults to every repo with a `run` command)
+
+Options:
+
+- `-b, --branch <BRANCH>`: Branch of the workspace (defaults to the workspace of the current directory)
+- `--inline`: Show the output of every repo here, also in a terminal where octok opens a pane per repo
+
+## `octok logs`
+
+Show the last run of a workspace: how each repo ended and where its output is
+
+```text
+Usage: octok logs [OPTIONS] [REPO]
+```
+
+Arguments:
+
+- `[REPO]`: Key or alias of the repo whose output to print
+
+Options:
+
+- `-b, --branch <BRANCH>`: Branch of the workspace (defaults to the workspace of the current directory)
+- `--run <ID>`: Run to show, as its folder is named (defaults to the last one)
+
+## `octok open`
+
+Open each repo of a workspace in a window of an editor, on the machine where it lives
+
+A repo on another machine is opened through the editor's Remote-SSH.
+
+```text
+Usage: octok open [OPTIONS] <EDITOR> [REPOS]...
+```
+
+Arguments:
+
+- `<EDITOR>`: Editor to open the repos in
+- `[REPOS]...`: Keys or aliases of the repos to open (defaults to every repo)
 
 Options:
 
@@ -377,7 +446,7 @@ Options:
 - `--pr <REPO=NUMBER>`: A pull request to review, as the key or alias of its repo and its number, e.g. `backend=12`: can be repeated
 - `--branch <REPO=BRANCH>`: A branch to review, as the key or alias of its repo and its name, e.g. `agent=fix/prompt`: can be repeated
 - `--name <NAME>`: Name of the workspace, and of the branch of the repos left on their base (defaults to `pr-<repo>-<number>` of the first pull request, else to the first branch, in the order of the repos of the project)
-- `--location <LOCATION>`: Machine where the whole workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`
+- `--location <LOCATION>`: Machine where the workspace lives, whatever the repos and the project say: `local`, `<host>` or `<host>:<path>`. Give `<repo>=<location>` for one repo alone; repeatable
 - `--allow-stale-dev`: Create the workspace even if some dev changes no longer apply: the files they are for are left as they are in git
 
 ## `octok status`
@@ -387,6 +456,10 @@ Show the project, its repos and the checkouts of every workspace
 ```text
 Usage: octok status [OPTIONS]
 ```
+
+Options:
+
+- `--services`: Show instead every `octok up` running now, of every project: its repos, where they run and its ports
 
 ## `octok set-ssh-passphrase`
 

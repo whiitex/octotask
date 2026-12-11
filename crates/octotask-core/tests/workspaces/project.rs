@@ -1,4 +1,6 @@
-use octotask_core::{Error, create_workspace, remove_project, remove_workspace};
+use std::fs;
+
+use octotask_core::{Error, Placement, create_workspace, remove_project, remove_workspace};
 
 use super::{Fixture, PROJECT};
 
@@ -6,7 +8,14 @@ use super::{Fixture, PROJECT};
 fn remove_project_deletes_the_project_file_and_its_caches() {
     let fx = Fixture::new();
     fx.register(&fx.remote("frontend"));
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap();
 
     remove_project(&fx.registry(), PROJECT, false).unwrap();
@@ -20,7 +29,19 @@ fn remove_project_deletes_the_project_file_and_its_caches() {
 fn remove_project_is_refused_while_it_has_workspaces() {
     let fx = Fixture::new();
     fx.register(&fx.remote("frontend"));
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
+    let run = fx
+        .home()
+        .workspace_logs_dir(PROJECT, "feat-login")
+        .join("run-1");
+    fs::create_dir_all(&run).unwrap();
 
     let err = remove_project(&fx.registry(), PROJECT, false).unwrap_err();
 
@@ -30,6 +51,7 @@ fn remove_project_is_refused_while_it_has_workspaces() {
         "{err:?}"
     );
     assert!(fx.cache_dir("frontend").is_dir());
+    assert!(run.is_dir());
     assert_eq!(fx.registry().list_projects().unwrap(), [PROJECT]);
 }
 
@@ -37,13 +59,32 @@ fn remove_project_is_refused_while_it_has_workspaces() {
 fn remove_project_with_force_deletes_its_workspaces_too() {
     let fx = Fixture::new();
     fx.register(&fx.remote("frontend"));
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     remove_project(&fx.registry(), PROJECT, true).unwrap();
 
     assert!(fx.registry().list_projects().unwrap().is_empty());
     assert!(!fx.home_dir().join("cache").join(PROJECT).exists());
     assert!(!fx.home_dir().join("workspaces").join(PROJECT).exists());
+}
+
+#[test]
+fn removing_a_project_deletes_its_logs() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    let logs = fx.home().project_logs_dir(PROJECT);
+    fs::create_dir_all(logs.join("feat-login").join("run-1")).unwrap();
+
+    remove_project(&fx.registry(), PROJECT, false).unwrap();
+
+    assert!(!logs.exists());
 }
 
 #[test]

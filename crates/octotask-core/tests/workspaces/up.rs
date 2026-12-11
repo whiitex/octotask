@@ -5,17 +5,19 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use octotask_core::{Error, NewRepo, UpEvent, create_workspace, register_repo, start_workspace};
+use octotask_core::{
+    Error, NewRepo, Placement, UpEvent, create_workspace, register_repo, start_workspace,
+};
 
 use super::{Fixture, PROJECT, keep_project_base, refuse_missing_base};
 
-const WORKSPACE: &str = "feat-login";
+pub(super) const WORKSPACE: &str = "feat-login";
 
 /// Prints `ready` once it has started a `sleep` and written its pid to `sleep.pid`.
-const SLEEP_IN_BACKGROUND: &str = "sleep 300 & echo $! > sleep.pid; echo ready; wait";
+pub(super) const SLEEP_IN_BACKGROUND: &str = "sleep 300 & echo $! > sleep.pid; echo ready; wait";
 
 /// The workspace `feat-login` over these repos, each with its run command if it has one.
-fn workspace_with_commands(repos: &[(&str, Option<&str>)]) -> Fixture {
+pub(super) fn workspace_with_commands(repos: &[(&str, Option<&str>)]) -> Fixture {
     let fx = Fixture::new();
     for (name, _) in repos {
         fx.register(&fx.remote(name));
@@ -27,31 +29,40 @@ fn workspace_with_commands(repos: &[(&str, Option<&str>)]) -> Fixture {
                 .try_for_each(|(name, run)| project.set_repo_run(name, *run))
         })
         .unwrap();
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
     fx
 }
 
-fn set_setup(fx: &Fixture, repo: &str, setup: &str) {
+pub(super) fn set_setup(fx: &Fixture, repo: &str, setup: &str) {
     fx.registry()
         .update_project(PROJECT, |project| project.set_repo_setup(repo, Some(setup)))
         .unwrap();
 }
 
-fn checkout(fx: &Fixture, repo: &str) -> PathBuf {
+pub(super) fn checkout(fx: &Fixture, repo: &str) -> PathBuf {
     fx.workspace_dir(WORKSPACE).join(repo)
 }
 
 #[derive(Default)]
-struct Seen {
-    lines: Vec<(String, String)>,
-    exits: Vec<(String, ExitStatus)>,
+pub(super) struct Seen {
+    pub(super) lines: Vec<(String, String)>,
+    pub(super) exits: Vec<(String, ExitStatus)>,
+    pub(super) warnings: Vec<String>,
 }
 
 impl Seen {
-    fn record(&mut self, event: UpEvent) {
+    pub(super) fn record(&mut self, event: UpEvent) {
         match event {
             UpEvent::Output { repo, line } => self.lines.push((repo.to_string(), line.to_string())),
-            UpEvent::Exited { repo, status } => self.exits.push((repo.to_string(), status)),
+            UpEvent::Exited { repo, status, .. } => self.exits.push((repo.to_string(), status)),
+            UpEvent::Warning { message } => self.warnings.push(message.to_string()),
         }
     }
 
@@ -71,7 +82,7 @@ impl Seen {
         lines
     }
 
-    fn exit_of(&self, repo: &str) -> ExitStatus {
+    pub(super) fn exit_of(&self, repo: &str) -> ExitStatus {
         let exits: Vec<_> = self.exits.iter().filter(|(key, _)| key == repo).collect();
         assert_eq!(exits.len(), 1, "exits of {repo}: {:?}", self.exits);
         exits[0].1
@@ -80,7 +91,7 @@ impl Seen {
 
 /// Starts the workspace and waits for every command to end, stopping them all at the first
 /// `ready` line when `stop_when_ready`.
-fn run_to_the_end(fx: &Fixture, stop_when_ready: bool) -> (bool, Seen) {
+pub(super) fn run_to_the_end(fx: &Fixture, stop_when_ready: bool) -> (bool, Seen) {
     let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
     let stopper = running.stopper();
     let mut seen = Seen::default();
@@ -116,6 +127,18 @@ fn assert_stopped(pid_file: &Path) {
         assert!(Instant::now() < deadline, "process {pid} is still running");
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn a_warning_is_an_event_with_its_message() {
+    let warning = UpEvent::Warning {
+        message: "/logs/run.json: Permission denied",
+    };
+
+    assert_eq!(
+        serde_json::to_value(warning).unwrap(),
+        serde_json::json!({"event": "warning", "message": "/logs/run.json: Permission denied"})
+    );
 }
 
 #[test]
@@ -370,4 +393,115 @@ fn up_starts_nothing_when_a_repo_to_run_has_no_worktree() {
         "{err:?}"
     );
     assert!(!checkout(&fx, "frontend").join("started").exists());
+}
+
+pub(super) fn set_env(fx: &Fixture, repo: &str, values: &[(&str, &str)]) {
+    fx.registry()
+        .update_project(PROJECT, |project| {
+            values
+                .iter()
+                .try_for_each(|(name, value)| project.set_repo_env(repo, name, Some(value)))
+        })
+        .unwrap();
+}
+
+#[test]
+fn setup_and_run_see_the_env_of_their_repo() {
+    let fx = workspace_with_commands(&[("backend", Some(r#"printf '%s\n' "$PORT""#))]);
+    set_setup(&fx, "backend", r#"printf '%s\n' "$PORT" > setup.out"#);
+    set_env(&fx, "backend", &[("PORT", "9008")]);
+
+    let (all_succeeded, seen) = run_to_the_end(&fx, false);
+
+    assert!(all_succeeded, "{:?}", seen.lines);
+    assert_eq!(seen.printed_by("backend"), ["9008"]);
+    let setup_out = fs::read_to_string(checkout(&fx, "backend").join("setup.out")).unwrap();
+    assert_eq!(setup_out, "9008\n");
+}
+
+#[test]
+fn the_env_of_the_workspace_wins_and_other_repos_are_read() {
+    let fx = workspace_with_commands(&[
+        ("backend", Some(r#"printf 'port=%s\n' "$PORT""#)),
+        ("frontend", Some(r#"printf 'api=%s\n' "$API""#)),
+    ]);
+    set_env(&fx, "backend", &[("PORT", "9008")]);
+    set_env(
+        &fx,
+        "frontend",
+        &[("API", "http://localhost:{{repos.backend.env.PORT}}")],
+    );
+    fx.registry()
+        .update_project(PROJECT, |project| {
+            project.set_workspace_env(WORKSPACE, "backend", "PORT", Some("9009"))
+        })
+        .unwrap();
+
+    let (all_succeeded, seen) = run_to_the_end(&fx, false);
+
+    assert!(all_succeeded, "{:?}", seen.lines);
+    assert_eq!(seen.printed_by("backend"), ["port=9009"]);
+    assert_eq!(seen.printed_by("frontend"), ["api=http://localhost:9009"]);
+}
+
+#[test]
+fn values_reach_the_command_unchanged() {
+    let value = r#"a b 'c' "d" $HOME ; e=f \n {x}"#;
+    let fx = workspace_with_commands(&[("backend", Some(r#"printf '%s\n' "$VALUE""#))]);
+    set_env(&fx, "backend", &[("VALUE", value), ("EMPTY", "")]);
+
+    let (all_succeeded, seen) = run_to_the_end(&fx, false);
+
+    assert!(all_succeeded, "{:?}", seen.lines);
+    assert_eq!(seen.printed_by("backend"), [value]);
+}
+
+#[test]
+fn env_names_of_the_supervisor_do_not_change_it() {
+    let fx = workspace_with_commands(&[("backend", Some(r#"printf '%s\n' "$stopping$status""#))]);
+    set_setup(&fx, "backend", "true");
+    let names = [
+        "dir",
+        "run",
+        "setup",
+        "silence",
+        "stopping",
+        "signaled",
+        "status",
+        "command",
+        "marker",
+        "beats",
+        "quiet",
+        "seen",
+        "now",
+        "assignment",
+    ];
+    let values: Vec<(&str, &str)> = names.iter().map(|name| (*name, "7")).collect();
+    set_env(&fx, "backend", &values);
+
+    let (all_succeeded, seen) = run_to_the_end(&fx, false);
+
+    assert!(all_succeeded, "{:?}", seen.lines);
+    assert_eq!(seen.printed_by("backend"), ["77"]);
+    assert!(seen.exit_of("backend").success());
+}
+
+#[test]
+fn an_undefined_variable_starts_nothing() {
+    let fx = workspace_with_commands(&[
+        ("backend", Some("echo started > started")),
+        ("frontend", Some("echo started > started")),
+    ]);
+    set_env(&fx, "frontend", &[("API", "{{repos.backend.env.PORT}}")]);
+
+    let err = start_error(&fx, &[]);
+
+    assert!(
+        matches!(&err, Error::UndefinedVariable { repo, .. } if repo == "frontend"),
+        "{err:?}"
+    );
+    thread::sleep(Duration::from_millis(200));
+    for repo in ["backend", "frontend"] {
+        assert!(!checkout(&fx, repo).join("started").exists(), "{repo}");
+    }
 }

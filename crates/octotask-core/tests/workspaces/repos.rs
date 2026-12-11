@@ -1,8 +1,8 @@
 use std::fs;
 
 use octotask_core::{
-    Error, FetchOutcome, NewRepo, RepoChanges, create_workspace, fetch_repos, register_repo,
-    set_workspace_run, unregister_repo, update_repo,
+    Error, FetchOutcome, NewRepo, Placement, RepoChanges, WorkspaceRepoChanges, create_workspace,
+    fetch_repos, register_repo, unregister_repo, update_repo, update_workspace_repo,
 };
 
 use super::{Fixture, PROJECT, commit_on, git, head, keep_project_base, refuse_missing_base};
@@ -76,6 +76,51 @@ fn register_repo_rejects_a_duplicate_key_and_keeps_the_first_cache() {
         git(&fx.cache_dir("frontend"), &["remote", "get-url", "origin"]),
         first
     );
+}
+
+#[test]
+fn a_cancelled_base_question_registers_nothing_and_deletes_the_clone() {
+    let fx = Fixture::new();
+    let url = fx.remote("frontend");
+
+    let err = register_repo(
+        &fx.registry(),
+        PROJECT,
+        &NewRepo {
+            url: &url,
+            ..Default::default()
+        },
+        refuse_missing_base,
+        |_, _| Err(Error::Cancelled),
+    )
+    .unwrap_err();
+
+    assert!(matches!(err, Error::Cancelled), "{err:?}");
+    assert!(fx.project().repos.is_empty());
+    assert!(!fx.cache_dir("frontend").exists());
+}
+
+#[test]
+fn a_cancelled_confirmation_registers_nothing() {
+    let fx = Fixture::new();
+    let url = fx.remote("frontend");
+
+    let err = register_repo(
+        &fx.registry(),
+        PROJECT,
+        &NewRepo {
+            url: &url,
+            base: Some("missing"),
+            ..Default::default()
+        },
+        |_, _| Err(Error::Cancelled),
+        keep_project_base,
+    )
+    .unwrap_err();
+
+    assert!(matches!(err, Error::Cancelled), "{err:?}");
+    assert!(fx.project().repos.is_empty());
+    assert!(!fx.cache_dir("frontend").exists());
 }
 
 #[test]
@@ -211,7 +256,14 @@ fn unregister_repo_used_by_a_workspace_is_refused() {
         keep_project_base,
     )
     .unwrap();
-    create_workspace(&fx.registry(), PROJECT, "feat/login", None, false).unwrap();
+    create_workspace(
+        &fx.registry(),
+        PROJECT,
+        "feat/login",
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
 
     let err = unregister_repo(&fx.registry(), PROJECT, "frontend").unwrap_err();
 
@@ -310,7 +362,7 @@ fn register_repo_asks_before_using_a_base_missing_on_the_remote() {
         &repo,
         |key, base| {
             asked.push((key.to_string(), base.to_string()));
-            false
+            Ok(false)
         },
         keep_project_base,
     )
@@ -329,7 +381,7 @@ fn register_repo_asks_before_using_a_base_missing_on_the_remote() {
         &fx.registry(),
         PROJECT,
         &repo,
-        |_, _| true,
+        |_, _| Ok(true),
         keep_project_base,
     )
     .unwrap();
@@ -435,7 +487,7 @@ fn update_repo_asks_before_using_a_base_missing_on_the_remote() {
         &to(Some("nope")),
         |key, base| {
             asked.push((key.to_string(), base.to_string()));
-            false
+            Ok(false)
         },
     )
     .unwrap_err();
@@ -451,7 +503,7 @@ fn update_repo_asks_before_using_a_base_missing_on_the_remote() {
         PROJECT,
         "frontend",
         &to(Some("nope")),
-        |_, _| true,
+        |_, _| Ok(true),
     )
     .unwrap();
     assert_eq!(fx.project().repos["frontend"].base.as_deref(), Some("nope"));
@@ -541,7 +593,7 @@ fn register_repo_lets_the_caller_choose_the_base_among_the_branches_of_the_remot
             assert_eq!(key, "frontend");
             assert_eq!(branches.default.as_deref(), Some("main"));
             offered = branches.newest_first.clone();
-            Some("staging".to_string())
+            Ok(Some("staging".to_string()))
         },
     )
     .unwrap();
@@ -588,7 +640,7 @@ fn register_repo_with_a_chosen_base_that_is_not_a_branch_name_registers_nothing(
         PROJECT,
         &repo,
         refuse_missing_base,
-        |_, _| Some("not a branch".to_string()),
+        |_, _| Ok(Some("not a branch".to_string())),
     )
     .unwrap_err();
 
@@ -609,25 +661,181 @@ fn the_run_command_of_a_repo_can_be_set_for_one_workspace() {
             .effective_run("frontend", workspace)
             .map(str::to_string)
     };
+    let set_run = |name: &str, command| {
+        let changes = WorkspaceRepoChanges {
+            run: Some(command),
+            ..Default::default()
+        };
+        update_workspace_repo(&fx.registry(), PROJECT, name, "feat/login", &changes)
+    };
 
-    let key = set_workspace_run(
-        &fx.registry(),
-        PROJECT,
-        "web",
-        "feat/login",
-        Some("npm run dev"),
-    )
-    .unwrap();
+    let key = set_run("web", Some("npm run dev")).unwrap();
     assert_eq!(key, "frontend");
     assert_eq!(run("feat-login").as_deref(), Some("npm run dev"));
     assert_eq!(run("feat-other"), None);
 
-    set_workspace_run(&fx.registry(), PROJECT, "web", "feat/login", None).unwrap();
+    set_run("web", None).unwrap();
     assert_eq!(run("feat-login"), None);
 
-    let err =
-        set_workspace_run(&fx.registry(), PROJECT, "nope", "feat/login", Some("x")).unwrap_err();
+    let err = set_run("nope", Some("x")).unwrap_err();
     assert!(matches!(err, Error::RepoNotFound(_)), "{err:?}");
+}
+
+fn env_of(fx: &Fixture, workspace: &str) -> Vec<(String, String)> {
+    fx.project()
+        .effective_env("frontend", workspace)
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
+    values
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+#[test]
+fn update_repo_sets_and_removes_env() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    let update = |env: &[(&str, Option<&str>)]| {
+        let changes = RepoChanges {
+            env,
+            ..Default::default()
+        };
+        update_repo(&fx.registry(), PROJECT, "frontend", &changes, |_, _| {
+            Ok(false)
+        })
+    };
+
+    update(&[("PORT", Some("3000")), ("URL", Some("http://x/?a=b"))]).unwrap();
+    assert_eq!(
+        env_of(&fx, "any"),
+        pairs(&[("PORT", "3000"), ("URL", "http://x/?a=b")])
+    );
+
+    update(&[("URL", None)]).unwrap();
+    assert_eq!(env_of(&fx, "any"), pairs(&[("PORT", "3000")]));
+}
+
+#[test]
+fn update_workspace_repo_changes_run_and_env_of_one_workspace() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    fx.registry()
+        .update_project(PROJECT, |project| {
+            project.set_repo_env("frontend", "PORT", Some("3000"))
+        })
+        .unwrap();
+    let update = |changes: &WorkspaceRepoChanges| {
+        update_workspace_repo(&fx.registry(), PROJECT, "frontend", "feat/login", changes)
+    };
+
+    update(&WorkspaceRepoChanges {
+        run: Some(Some("npm run dev")),
+        env: &[("PORT", Some("3001"))],
+    })
+    .unwrap();
+    assert_eq!(env_of(&fx, "feat-login"), pairs(&[("PORT", "3001")]));
+    assert_eq!(env_of(&fx, "feat-other"), pairs(&[("PORT", "3000")]));
+    assert_eq!(
+        fx.project().effective_run("frontend", "feat-login"),
+        Some("npm run dev")
+    );
+
+    update(&WorkspaceRepoChanges {
+        run: Some(None),
+        env: &[("PORT", None)],
+    })
+    .unwrap();
+    assert_eq!(env_of(&fx, "feat-login"), pairs(&[("PORT", "3000")]));
+    assert!(fx.project().workspaces.is_empty());
+}
+
+#[test]
+fn a_name_both_set_and_removed_is_refused() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    let env: &[(&str, Option<&str>)] = &[("PORT", Some("1")), ("PORT", None)];
+    let before = fx.project();
+
+    let errors = [
+        update_repo(
+            &fx.registry(),
+            PROJECT,
+            "frontend",
+            &RepoChanges {
+                env,
+                ..Default::default()
+            },
+            |_, _| Ok(false),
+        )
+        .unwrap_err(),
+        update_workspace_repo(
+            &fx.registry(),
+            PROJECT,
+            "frontend",
+            "feat/login",
+            &WorkspaceRepoChanges {
+                env,
+                ..Default::default()
+            },
+        )
+        .unwrap_err(),
+    ];
+
+    for error in errors {
+        assert!(
+            matches!(&error, Error::InvalidEnv { name, reason, .. }
+                if name == "PORT" && *reason == "is both set and removed"),
+            "{error:?}"
+        );
+    }
+    assert_eq!(fx.project(), before);
+}
+
+fn update_logs(fx: &Fixture, logs: &[(&str, bool)]) -> octotask_core::Result<String> {
+    let changes = RepoChanges {
+        logs,
+        ..Default::default()
+    };
+    update_repo(&fx.registry(), PROJECT, "frontend", &changes, |_, _| {
+        Ok(false)
+    })
+}
+
+#[test]
+fn update_repo_adds_and_removes_log_paths() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+
+    update_logs(&fx, &[("logs", true), ("server.log", true)]).unwrap();
+    assert_eq!(fx.project().repos["frontend"].logs, ["logs", "server.log"]);
+
+    update_logs(&fx, &[("logs", false)]).unwrap();
+    assert_eq!(fx.project().repos["frontend"].logs, ["server.log"]);
+}
+
+#[test]
+fn a_log_path_both_added_and_removed_changes_nothing() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    let before = fx.project();
+
+    let error = update_logs(
+        &fx,
+        &[("server.log", true), ("logs", true), ("logs", false)],
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, Error::InvalidLogPath { repo, path, reason }
+            if repo == "frontend" && path == "logs" && *reason == "is both added and removed"),
+        "{error:?}"
+    );
+    assert_eq!(fx.project(), before);
 }
 
 #[test]

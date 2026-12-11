@@ -76,12 +76,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
       - name: Write the checksums
         run: sha256sum octok-*.tar.gz > SHA256SUMS
+      - name: Attest where the archives were built
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: octok-*.tar.gz
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,3 +99,50 @@ jobs:
           --title "$TAG"
           --generate-notes
           octok-*.tar.gz SHA256SUMS
+
+  # The channels below publish what the release holds: a failed one leaves the release as it is,
+  # and rerunning the job publishes it.
+  crates:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Publish octotask-core, then octotask, to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for crate in octotask-core octotask; do
+            if curl --fail --silent --user-agent "$GITHUB_REPOSITORY release" "https://crates.io/api/v1/crates/$crate/$VERSION" >/dev/null; then
+              echo "$crate $VERSION is already on crates.io"
+            else
+              cargo publish --package "$crate" --locked
+            fi
+          done
+
+  homebrew:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the checksums of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+      - name: Update the formula in whiitex/homebrew-tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          tap="$RUNNER_TEMP/tap"
+          git clone "https://x-access-token:$TAP_TOKEN@github.com/whiitex/homebrew-tap.git" "$tap"
+          .github/scripts/homebrew-formula.sh "$VERSION" "$RUNNER_TEMP/SHA256SUMS" > "$tap/Formula/octok.rb"
+          cd "$tap"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/octok.rb
+          git diff --cached --quiet || git commit --message "octok $VERSION"
+          git push

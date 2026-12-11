@@ -4,7 +4,7 @@ use serde::ser::{SerializeMap, Serializer};
 use super::cache::Cache;
 use super::dev::Store;
 use super::workspace::{workspace_name, workspaces_with_repo};
-use crate::config::validate_branch;
+use crate::config::{canonical_log_path, validate_branch};
 use crate::{Error, Home, Location, OriginBranches, Project, Registry, Result};
 
 /// What a command that goes through the repos one by one did for one of them.
@@ -59,13 +59,13 @@ pub fn register_repo(
     registry: &Registry,
     project_name: &str,
     repo: &NewRepo,
-    allow_missing_base: impl FnOnce(&str, &str) -> bool,
-    choose_base: impl FnOnce(&str, &OriginBranches) -> Option<String>,
+    allow_missing_base: impl FnOnce(&str, &str) -> Result<bool>,
+    choose_base: impl FnOnce(&str, &OriginBranches) -> Result<Option<String>>,
 ) -> Result<String> {
     // On a throwaway copy: validates the input and resolves the key before the slow clone.
     let mut draft = registry.load_project(project_name)?;
     let key = add_to_project(&mut draft, repo)?;
-    let cache = Cache::of_repo(registry.home(), &draft, &key, &draft.repos[&key]);
+    let cache = Cache::of_repo(registry.home(), &draft, &key);
     let discard = |created: bool| {
         if created {
             let _ = cache.remove();
@@ -77,11 +77,11 @@ pub fn register_repo(
     let register = || {
         let chosen_base = match repo.base {
             Some(_) => None,
-            None => choose_base(&key, &cache.git().origin_branches()?),
+            None => choose_base(&key, &cache.git().origin_branches()?)?,
         };
         draft.set_repo_base(&key, chosen_base.as_deref().or(repo.base))?;
         let base = draft.effective_base(&draft.repos[&key]);
-        if !cache.git().origin_branch_exists(base)? && !allow_missing_base(&key, base) {
+        if !cache.git().origin_branch_exists(base)? && !allow_missing_base(&key, base)? {
             return Err(Error::BaseNotFound {
                 repo: key.clone(),
                 base: base.to_string(),
@@ -111,6 +111,19 @@ pub struct RepoChanges<'a> {
     pub setup: Option<Option<&'a str>>,
     /// `Some(None)` removes the run command.
     pub run: Option<Option<&'a str>>,
+    /// Env values by name: `None` removes one.
+    pub env: &'a [(&'a str, Option<&'a str>)],
+    /// Log paths: `true` adds one, `false` removes it.
+    pub logs: &'a [(&'a str, bool)],
+}
+
+/// What `octok repo set --branch` changes in one workspace. A field left to `None` is not touched.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorkspaceRepoChanges<'a> {
+    /// `Some(None)` goes back to the run command of the repo.
+    pub run: Option<Option<&'a str>>,
+    /// Env values by name: `None` goes back to the value of the repo.
+    pub env: &'a [(&'a str, Option<&'a str>)],
 }
 
 /// Changes the settings of the repo with this key or alias. Returns its key.
@@ -125,7 +138,7 @@ pub fn update_repo(
     project_name: &str,
     name: &str,
     changes: &RepoChanges,
-    allow_missing_base: impl FnOnce(&str, &str) -> bool,
+    allow_missing_base: impl FnOnce(&str, &str) -> Result<bool>,
 ) -> Result<String> {
     let home = registry.home();
     let project = registry.load_project(project_name)?;
@@ -135,9 +148,9 @@ pub fn update_repo(
     let mut draft = project.clone();
     apply_changes(&mut draft, &key, changes)?;
     let repo = &draft.repos[&key];
-    let old_cache = Cache::of_repo(home, &project, &key, old_repo);
-    let cache = Cache::of_repo(home, &draft, &key, repo);
-    let moves = project.effective_location(old_repo, None) != draft.effective_location(repo, None);
+    let old_cache = Cache::of_repo(home, &project, &key);
+    let cache = Cache::of_repo(home, &draft, &key);
+    let moves = project.effective_location(&key, None) != draft.effective_location(&key, None);
     if moves {
         refuse_if_in_use(home, &project, &key)?;
     }
@@ -168,19 +181,24 @@ pub fn update_repo(
     Ok(key)
 }
 
-/// Sets the command that starts the repo with this key or alias in the workspace of
-/// `branch` only. `None` goes back to the command of the repo. Returns the key of the repo.
-pub fn set_workspace_run(
+/// Changes the repo with this key or alias in the workspace of `branch`, which may not exist yet.
+pub fn update_workspace_repo(
     registry: &Registry,
     project_name: &str,
     name: &str,
     branch: &str,
-    command: Option<&str>,
+    changes: &WorkspaceRepoChanges,
 ) -> Result<String> {
     validate_branch(branch)?;
+    let workspace = workspace_name(branch);
     registry.update_project(project_name, |project| {
         let key = project.resolve_repo(name)?.to_string();
-        project.set_workspace_run(&workspace_name(branch), &key, command)?;
+        if let Some(run) = changes.run {
+            project.set_workspace_run(&workspace, &key, run)?;
+        }
+        apply_env(&key, changes.env, |name, value| {
+            project.set_workspace_env(&workspace, &key, name, value)
+        })?;
         Ok(key)
     })
 }
@@ -192,7 +210,9 @@ pub fn unregister_repo(registry: &Registry, project_name: &str, name: &str) -> R
     let key = project.resolve_repo(name)?.to_string();
     refuse_if_in_use(registry.home(), &project, &key)?;
     registry.update_project(project_name, |project| project.remove_repo(&key))?;
-    Cache::of_repo(registry.home(), &project, &key, &project.repos[&key]).remove()?;
+    for location in clone_locations(&project, &key) {
+        Cache::new(registry.home(), location, &project.name, &key).remove()?;
+    }
     dev_store(registry.home(), &project, &key).remove()?;
     Ok(key)
 }
@@ -204,7 +224,7 @@ pub fn fetch_repos(home: &Home, project: &Project) -> Vec<RepoResult<FetchOutcom
         .repos
         .iter()
         .map(|(key, repo)| {
-            let cloned = Cache::of_repo(home, project, key, repo).fetch(&repo.url);
+            let cloned = Cache::of_repo(home, project, key).fetch(&repo.url);
             let outcome = |cloned| match cloned {
                 true => FetchOutcome::Cloned,
                 false => FetchOutcome::Fetched,
@@ -225,7 +245,7 @@ pub fn check_remote_branch(home: &Home, project: &Project, key: &str, branch: &s
         .repos
         .get(key)
         .ok_or_else(|| Error::RepoNotFound(key.to_string()))?;
-    let cache = Cache::of_repo(home, project, key, repo);
+    let cache = Cache::of_repo(home, project, key);
     cache.fetch(&repo.url)?;
     if cache.git().origin_branch_exists(branch)? {
         Ok(())
@@ -239,7 +259,7 @@ pub fn check_remote_branch(home: &Home, project: &Project, key: &str, branch: &s
 
 /// The dev changes saved for a repo where the project keeps it.
 pub(super) fn dev_store(home: &Home, project: &Project, key: &str) -> Store {
-    let location = project.effective_location(&project.repos[key], None);
+    let location = project.effective_location(key, None);
     Store::new(home, location, &project.name, key)
 }
 
@@ -276,7 +296,60 @@ fn apply_changes(project: &mut Project, key: &str, changes: &RepoChanges) -> Res
     if let Some(run) = changes.run {
         project.set_repo_run(key, run)?;
     }
-    Ok(())
+    apply_env(key, changes.env, |name, value| {
+        project.set_repo_env(key, name, value)
+    })?;
+    apply_logs(project, key, changes.logs)
+}
+
+/// Hands each env change to `set`, once none of them both sets and removes a name.
+fn apply_env(
+    key: &str,
+    env: &[(&str, Option<&str>)],
+    mut set: impl FnMut(&str, Option<&str>) -> Result<()>,
+) -> Result<()> {
+    if let Some(name) = contradicted(env, Option::is_some) {
+        return Err(Error::InvalidEnv {
+            repo: key.to_string(),
+            name: name.to_string(),
+            reason: "is both set and removed",
+        });
+    }
+    env.iter().try_for_each(|(name, value)| set(name, *value))
+}
+
+/// Adds and removes the log paths as typed, for the errors, once none is both added and removed.
+fn apply_logs(project: &mut Project, key: &str, logs: &[(&str, bool)]) -> Result<()> {
+    let canonical: Vec<(&str, bool)> = logs
+        .iter()
+        .map(|&(path, added)| (canonical_log_path(path), added))
+        .collect();
+    if let Some(path) = contradicted(&canonical, |added| *added) {
+        return Err(Error::InvalidLogPath {
+            repo: key.to_string(),
+            path: path.to_string(),
+            reason: "is both added and removed",
+        });
+    }
+    logs.iter().try_for_each(|(path, added)| {
+        if *added {
+            project.add_repo_log(key, path)
+        } else {
+            project.remove_repo_log(key, path)
+        }
+    })
+}
+
+/// The first name that one change adds and another removes.
+fn contradicted<'a, T>(changes: &[(&'a str, T)], adds: impl Fn(&T) -> bool) -> Option<&'a str> {
+    changes
+        .iter()
+        .find(|(name, value)| {
+            changes
+                .iter()
+                .any(|(other, other_value)| other == name && adds(other_value) != adds(value))
+        })
+        .map(|(name, _)| *name)
 }
 
 fn check_against_remote(
@@ -284,10 +357,10 @@ fn check_against_remote(
     key: &str,
     url: &str,
     base: &str,
-    allow_missing_base: impl FnOnce(&str, &str) -> bool,
+    allow_missing_base: impl FnOnce(&str, &str) -> Result<bool>,
 ) -> Result<()> {
     cache.fetch(url)?;
-    if cache.git().origin_branch_exists(base)? || allow_missing_base(key, base) {
+    if cache.git().origin_branch_exists(base)? || allow_missing_base(key, base)? {
         Ok(())
     } else {
         Err(Error::BaseNotFound {
@@ -306,4 +379,16 @@ fn add_to_project(project: &mut Project, repo: &NewRepo) -> Result<String> {
         project.set_repo_location(&key, Some(location.clone()))?;
     }
     Ok(key)
+}
+
+/// Every machine that may hold a clone of the repo: its own, and the ones its workspaces chose.
+fn clone_locations<'a>(project: &'a Project, key: &str) -> Vec<&'a Location> {
+    let mut locations = vec![project.effective_location(key, None)];
+    for workspace in project.workspaces.keys() {
+        let location = project.effective_location(key, Some(workspace));
+        if !locations.contains(&location) {
+            locations.push(location);
+        }
+    }
+    locations
 }

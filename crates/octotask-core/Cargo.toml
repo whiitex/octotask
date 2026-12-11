@@ -1,6 +1,6 @@
 [package]
 name = "octotask-core"
-description = "Projects, repository caches and workspaces behind the octok command"
+description = "Internal crate of the octok command, with no stable API: install the octotask crate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ readme.workspace = true
 
 [dependencies]
 indexmap = { version = "2.14.2", features = ["serde"] }
+jiff = "1.0.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde-saphyr = "2.0.0"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
