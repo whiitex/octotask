@@ -1,6 +1,6 @@
 [package]
 name = "octotask-core"
-description = "Projects, repository caches and workspaces behind the octok command"
+description = "Internal crate of the octok command, with no stable API: install the octotask crate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

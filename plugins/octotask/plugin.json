@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "octotask",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Drive octok: one workspace per feature, with a checkout of every repository of a project on the same branch",
   "author": {
     "name": "whiitex",

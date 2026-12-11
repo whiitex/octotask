@@ -54,6 +54,19 @@ Requires macOS or Linux and `git` 2.37 or newer.
 Repositories with log files need `rsync` on this machine, and `find` on the machine of each such repository, with `rsync` too when it lives elsewhere.
 `octok up` runs each command at a terminal with `script`, which macOS and Linux have: without it, the commands run without colors.
 
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install whiitex/tap/octok
+```
+
+With Cargo, downloading the binary with [`cargo binstall`](https://github.com/cargo-bins/cargo-binstall) or building it with [Rust](https://rustup.rs) 1.89 or newer:
+
+```sh
+cargo binstall octotask
+cargo install octotask --locked
+```
+
 From a release, for example on Apple silicon:
 
 ```sh
@@ -70,7 +83,7 @@ cd octotask
 make install
 ```
 
-The other platforms, the checksums and what to do after installing are on the [Installation page](https://whiitex.github.io/octotask/getting-started/installation.html).
+The other platforms, the checksums, the attestations and what to do after installing are on the [Installation page](https://whiitex.github.io/octotask/getting-started/installation.html).
 
 ## Examples
 

@@ -35,12 +35,17 @@ Add a filter to run fewer tests: `cargo test -p octotask-core --test workspaces 
 
 ### What CI runs
 
-`.github/workflows/ci.yml` runs on every pull request and push to `main` or `staging`:
+`.github/workflows/ci.yml` runs on every pull request and push to `main` or `staging`, and every Monday:
 
 | Job | What it checks |
 |---|---|
-| `test`, on Ubuntu and macOS | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and `.github/scripts/check-version-test.sh`. |
+| `test`, on Ubuntu and macOS | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and the tests of the release scripts: `check-version-test.sh`, `check-pr-title-test.sh` and `homebrew-formula-test.sh`. |
+| `msrv` | Builds and tests with the `rust-version` of the workspace, Rust 1.89. |
+| `deny` | `cargo deny check`: advisories, licenses, banned crates and sources of the dependencies, as `deny.toml` sets them. |
+| `lint` | `actionlint` on the workflows and `shellcheck` on `.github/scripts`. |
+| `package` | `cargo publish --workspace --dry-run --locked`: the crates build from what crates.io would receive. |
 | `version`, on pull requests to `main` | The version is higher than every released one: see [Releases](#releases). |
+| `pr-title`, on pull requests | The title is a Conventional Commits message, such as `feat: add the repo cache`, since the squash makes it the commit. |
 | `docs` | Runs `.github/scripts/build-docs-test.sh`, then builds the site with `.github/scripts/build-docs.sh` and the pinned mdBook. |
 | `check` | Passes when every job above passed or was skipped. It is the only check the branch rules require, so add every new job to its `needs`. |
 
@@ -110,14 +115,23 @@ It fails when `SUMMARY.md` lists a missing page, and `BASE_URL` sets the site ad
 
 ## Releases
 
-Every merge into `main` is a release: the `Release` workflow builds `octok` for the four platforms, then tags the merge commit `v<version>` and publishes the archives and their checksums.
-A failed workflow leaves no tag, so fix it with a hotfix that keeps the same version.
+Every merge into `main` is a release: the `Release` workflow builds `octok` for the four platforms, then tags the merge commit `v<version>` and publishes the archives, their checksums and their attestation.
+A workflow that fails before that leaves no tag, so fix it with a hotfix that keeps the same version.
 Never create or move a `v*` tag by hand.
+
+Then two jobs publish the release:
+
+| Job | Publishes | Secret |
+|---|---|---|
+| `crates` | `octotask-core`, then `octotask`, to crates.io. A version there can be yanked but never deleted. | `CARGO_REGISTRY_TOKEN` |
+| `homebrew` | `Formula/octok.rb` of [whiitex/homebrew-tap](https://github.com/whiitex/homebrew-tap), written by `.github/scripts/homebrew-formula.sh`. | `HOMEBREW_TAP_TOKEN`, allowed to push to the tap |
+
+A failed job leaves the release as it is: rerun it.
 
 The version is `version` under `[workspace.package]` in the root `Cargo.toml`, a plain `X.Y.Z`.
 Raise it before opening a pull request to `main`, or its `version` check fails:
 
-1. Edit the root `Cargo.toml`.
+1. Edit the root `Cargo.toml`: the `version` and the `=X.Y.Z` of `octotask-core` under `[workspace.dependencies]`.
 2. Run `cargo check`, so `Cargo.lock` follows.
 3. Set the same version in `plugins/octotask/plugin.json`, or a test fails.
 

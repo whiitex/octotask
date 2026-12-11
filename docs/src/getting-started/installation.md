@@ -1,6 +1,6 @@
 # Installation
 
-What `octok` needs on your machine, how to install it from a release or from source, and how to update, remove and relocate it.
+What `octok` needs on your machine, how to install it with Homebrew, with Cargo, from a release or from source, and how to update, remove and relocate it.
 
 ## Requirements
 
@@ -11,7 +11,26 @@ What `octok` needs on your machine, how to install it from a release or from sou
 | `ssh` | Only for repositories on another machine: see [Locations and SSH](../commands/locations.md). |
 | `gh`, signed in with `gh auth login` | Only for `octok pr review`. |
 | `rsync` | Only for a repository with [log files](../commands/logs.md#rules): on this machine, and with `find` on the other machine of a repository that lives elsewhere. |
-| [Rust](https://rustup.rs) 1.89 or newer | Only to build from source. |
+| [Rust](https://rustup.rs) 1.89 or newer | Only to build from source or with `cargo install`. |
+
+## With Homebrew
+
+On macOS or Linux with [Homebrew](https://brew.sh):
+
+```sh
+brew install whiitex/tap/octok
+```
+
+## With Cargo
+
+[`cargo binstall`](https://github.com/cargo-bins/cargo-binstall) downloads the binary of the release, and `cargo install` builds it from [crates.io](https://crates.io/crates/octotask):
+
+```sh
+cargo binstall octotask
+cargo install octotask --locked
+```
+
+Both put `octok` in `~/.cargo/bin`, which must be in your `PATH`.
 
 ## From a release
 
@@ -49,6 +68,13 @@ grep ' octok-aarch64-apple-darwin.tar.gz$' SHA256SUMS | shasum -a 256 -c
 It prints `octok-aarch64-apple-darwin.tar.gz: OK` for a good archive.
 On Linux use `sha256sum -c` in place of `shasum -a 256 -c`.
 
+The archives of every release after 0.1.0 also carry an attestation of the workflow that built them.
+Check it with `gh`:
+
+```sh
+gh attestation verify octok-aarch64-apple-darwin.tar.gz --repo whiitex/octotask
+```
+
 ## From source
 
 Clone the repository and install `octok` into `~/.cargo/bin` with `make install`, which runs `cargo install --path crates/octotask-cli --locked`:
@@ -78,7 +104,7 @@ For a coding agent, install the skill described in [Driving octok from an agent]
 
 ## Updating
 
-Replace the binary, from a new release archive or with `git pull` and `make install` in the clone.
+Update the way you installed: `brew upgrade octok`, `cargo binstall octotask`, `cargo install octotask --locked`, a new release archive, or `git pull` and `make install` in the clone.
 Your projects, clones and workspaces stay as they are.
 A binary that does not know the [`version`](../reference/configuration.md#the-version-field) of a config file refuses it with `unsupported config version` instead of misreading it.
 
@@ -95,7 +121,8 @@ sudo rm /usr/local/bin/octok
 
 - `octok project rm` refuses while the project has workspaces, because their unpushed work would be lost: `--force` deletes them anyway.
 - Deleting `~/.octotask` by hand also deletes its workspaces, with any work never pushed.
-- For a binary installed with `make install`, run `cargo uninstall octotask` in place of the last command.
+- For a binary installed with Homebrew, run `brew uninstall octok` in place of the last command.
+- For a binary installed with Cargo or `make install`, run `cargo uninstall octotask` in place of the last command.
 - The control sockets in `~/.ssh/octok-*` go away by themselves a minute after the last command.
 
 ## The data folder

@@ -6,7 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    let book = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/src");
+    // `book` links to docs/src, so the crate published to crates.io carries a copy of it.
+    let book = Path::new(env!("CARGO_MANIFEST_DIR")).join("book");
     let book = book
         .canonicalize()
         .unwrap_or_else(|error| panic!("{}: {error}", book.display()));
