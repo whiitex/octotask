@@ -54,13 +54,18 @@ jobs:
       - name: Build the documentation
         run: .github/scripts/build-docs.sh
 
-  # The one check the ruleset requires: it passes when each job above passed or was skipped.
+  # The one check the ruleset requires: it passes when each job above passed, or version was skipped.
   check:
     if: always()
     needs: [test, version, docs]
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if a job failed
-        # Without `always()` the step is skipped exactly when a job failed, and this job passes.
-        if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-        run: exit 1
+      - name: Fail unless every job passed
+        # Any other result fails: a matrix with a leg that never got a runner was neither
+        # `failure` nor `cancelled` here, and passed.
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          jq -e 'all(to_entries[]; .value.result == "success" or (.key == "version" and .value.result == "skipped"))' <<<"$NEEDS"
