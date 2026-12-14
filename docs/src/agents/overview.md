@@ -34,7 +34,7 @@ Another agent: use the [`skills`](https://github.com/vercel-labs/skills) install
 npx skills add whiitex/octotask
 ```
 
-In Claude Code, [`octok statusline`](../commands/statusline.md) also shows the branch the agent works on, once you add it to your settings.
+In Claude Code, [`octok statusline`](../commands/statusline.md) also shows the branch the agent works on and where its services run, once you add it to your settings.
 
 ### What the skill does
 
@@ -86,6 +86,7 @@ Use it when a task touches more than one repository.
 - **`ssh` never asks either:** a passphrase or a host key to type fails at once with the error `ssh` (exit 7).
   The user then runs `octok set-ssh-passphrase <host>` once at a terminal.
 - **`octok up` does not return while the repositories run:** start it in the background, read one document per line, and stop it with SIGINT, which stops every repository and exits with 130.
+  The skill makes the agent start it as a background command of its own session, never detached, so no service stays on after the agent.
 
 ## Example: a failure and a conflict
 

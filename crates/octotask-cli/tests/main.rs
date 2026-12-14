@@ -3216,11 +3216,18 @@ impl Up {
     }
 
     fn wait_for_line(&mut self, wanted: &str) {
+        self.wait_for_lines(&[wanted]);
+    }
+
+    /// Waits for every line of `wanted`, in any order.
+    fn wait_for_lines(&mut self, wanted: &[&str]) {
+        let mut missing = wanted.to_vec();
         let mut line = String::new();
-        while line.trim_end() != wanted {
+        while !missing.is_empty() {
             line.clear();
             let read = self.stdout.read_line(&mut line).unwrap();
-            assert_ne!(read, 0, "octok ended before printing {wanted:?}");
+            assert_ne!(read, 0, "octok ended before printing {missing:?}");
+            missing.retain(|wanted| line.trim_end() != *wanted);
         }
     }
 
@@ -6916,11 +6923,12 @@ fn status_services_lists_the_live_runs_of_every_project() {
 
     let text = env.stdout(&["status", "--services"]);
     assert!(
-        text.contains(&format!("deeptree  feat-login  ports: api={port}\n")),
+        text.contains(&format!(
+            "[deeptree]  feat-login\n  api  local  running  localhost:{port}\n"
+        )),
         "{text}"
     );
-    assert!(text.contains("  api  local  running\n"), "{text}");
-    assert!(text.contains("side  feat-x\n"), "{text}");
+    assert!(text.contains("[side]  feat-x\n"), "{text}");
     assert!(text.contains("  tool  local  running\n"), "{text}");
 
     let services = env.json(&["status", "--services", "--json"]);
@@ -6939,6 +6947,25 @@ fn status_services_lists_the_live_runs_of_every_project() {
         env.json(&["status", "--services", "--json"])["runs"],
         serde_json::json!([])
     );
+}
+
+#[test]
+fn status_services_names_the_ports_of_no_listed_repo() {
+    let port = free_port();
+    let env = with_a_port(&port.to_string(), "exec sleep 60");
+    env.octok(&["repo", "set", "web", "--run", "echo ready; exec sleep 60"])
+        .assert()
+        .success();
+    let mut up = Up::start_with(&env, &["up", "web", "--branch", "feat/login"]);
+    up.wait_for_line("web | ready");
+
+    assert_eq!(
+        env.stdout(&["status", "--services"]),
+        format!("[deeptree]  feat-login  ports: api={port}\n  web  local  running\n")
+    );
+
+    up.signal("-INT");
+    up.finish();
 }
 
 #[test]
@@ -7019,6 +7046,124 @@ fn statusline_falls_back_to_the_workspace_of_the_folder() {
 }
 
 #[test]
+fn statusline_shows_where_each_service_runs() {
+    let env = Env::with_repos(&["web", "tool"]);
+    env.octok(&["repo", "add", &env.remote("backend"), "--location", "vm"])
+        .assert()
+        .success();
+    for (repo, port) in [("web", "PORT=3000"), ("backend", "PORT=9005")] {
+        env.octok(&["repo", "set", repo, "--run", "echo ready; exec sleep 60"])
+            .assert()
+            .success();
+        env.octok(&["repo", "set", repo, "--env", port])
+            .assert()
+            .success();
+    }
+    env.octok(&["repo", "set", "backend", "--alias", "api"])
+        .assert()
+        .success();
+    env.octok(&["repo", "set", "tool", "--run", "echo ready; exec sleep 60"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env.octok(&["branch", "feat/cart"]).assert().success();
+    let login = env.workspace_dir("feat-login");
+    let branch = "octok: \u{1b}[36mfeat/login\u{1b}[0m\n";
+
+    let mut first = Up::start_with(&env, &["up", "web", "api", "-b", "feat/login"]);
+    first.wait_for_lines(&["web | ready", "api | ready"]);
+    let mut second = Up::start_with(&env, &["up", "tool", "-b", "feat/login"]);
+    second.wait_for_line("tool | ready");
+
+    let text = env.statusline("s1", &login);
+    let mut services: Vec<&str> = text.strip_prefix(branch).unwrap().lines().collect();
+    services.sort();
+    assert_eq!(
+        services,
+        [
+            "api: running at vm:9005",
+            "tool: running",
+            "web: running at localhost:3000"
+        ]
+    );
+    assert_eq!(
+        env.statusline("s1", &env.workspace_dir("feat-cart")),
+        "octok: \u{1b}[36mfeat/cart\u{1b}[0m\n"
+    );
+
+    for up in [first, second] {
+        up.signal("-INT");
+        up.finish();
+    }
+    assert_eq!(env.statusline("s1", &login), branch);
+}
+
+#[test]
+fn statusline_shows_a_service_that_failed_until_it_runs_again() {
+    let env = Env::with_repos(&["api", "web"]);
+    env.octok(&["repo", "set", "web", "--run", "echo ready; exec sleep 60"])
+        .assert()
+        .success();
+    env.octok(&["repo", "set", "api", "--run", "exit 3"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    let login = env.workspace_dir("feat-login");
+
+    let mut first = Up::start_with(&env, &["up", "-b", "feat/login"]);
+    first.wait_for_line("web | ready");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut text = env.statusline("s1", &login);
+    while !text.contains("\napi: failed (exit code 3)\n") {
+        assert!(Instant::now() < deadline, "{text}");
+        text = env.statusline("s1", &login);
+    }
+    assert!(text.contains("\nweb: running\n"), "{text}");
+
+    env.octok(&["repo", "set", "api", "--run", "echo ready; exec sleep 60"])
+        .assert()
+        .success();
+    let mut second = Up::start_with(&env, &["up", "api", "-b", "feat/login"]);
+    second.wait_for_line("api | ready");
+    let text = env.statusline("s1", &login);
+    assert!(text.contains("\napi: running\n"), "{text}");
+    assert_eq!(text.matches("api: ").count(), 1, "{text}");
+
+    for up in [first, second] {
+        up.signal("-INT");
+        up.finish();
+    }
+}
+
+#[test]
+fn statusline_follows_the_workspace_the_session_started() {
+    let env = Env::with_repos(&["api"]);
+    env.octok(&["repo", "set", "api", "--run", "echo done"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    env.octok(&["branch", "feat/cart"]).assert().success();
+    let elsewhere = env.machine_dir();
+
+    env.octok_in_session("s1", &["up", "--branch", "feat/login"])
+        .assert()
+        .success();
+    assert_eq!(
+        env.statusline("s1", &elsewhere),
+        "octok: \u{1b}[36mfeat/login\u{1b}[0m\n"
+    );
+
+    env.octok_in_session("s1", &["up"])
+        .current_dir(env.workspace_dir("feat-cart"))
+        .assert()
+        .success();
+    assert_eq!(
+        env.statusline("s1", &elsewhere),
+        "octok: \u{1b}[36mfeat/cart\u{1b}[0m\n"
+    );
+}
+
+#[test]
 fn statusline_json_names_the_project_and_the_branch() {
     let env = Env::with_repos(&["frontend"]);
     env.octok_in_session("s1", &["branch", "feat/login"])
@@ -7034,11 +7179,11 @@ fn statusline_json_names_the_project_and_the_branch() {
 
     assert_eq!(
         document(r#"{"session_id":"s1"}"#),
-        serde_json::json!({"schema": 1, "project": "deeptree", "branch": "feat/login"})
+        serde_json::json!({"schema": 1, "project": "deeptree", "branch": "feat/login", "runs": []})
     );
     assert_eq!(
         document("{}"),
-        serde_json::json!({"schema": 1, "project": null, "branch": null})
+        serde_json::json!({"schema": 1, "project": null, "branch": null, "runs": []})
     );
 }
 

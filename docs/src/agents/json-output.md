@@ -194,10 +194,11 @@ The same with and without `--json`.
 ### `octok statusline`
 
 ```json
-{"schema":1,"project":"shop","branch":"feat/login"}
+{"schema":1,"project":"shop","branch":"feat/login","runs":[]}
 ```
 
-Both are `null` when the session has no workspace: see [Status line](../commands/statusline.md).
+`runs` lists every `octok up` running now in that workspace, newest first, each one as the document of [`octok logs`](#octok-logs).
+`project` and `branch` are `null` when the session has no workspace: see [Status line](../commands/statusline.md).
 
 ### `octok project init`, `octok project set`
 
@@ -296,7 +297,7 @@ One document per line, until every repository has ended.
 ### `octok status --services`
 
 ```json
-{"schema":1,"runs":[{"run":"20261211-101500","project":"shop","workspace":"feat-cart","started":"2026-12-11T10:15:00+01:00","stopped":null,"ended":null,"ports":{"backend":9100},"repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":[],"ended":null,"outcome":null,"code":null,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500/repos/shop-backend/terminal.log","files":null}],"state":"running","path":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500"}]}
+{"schema":1,"runs":[{"run":"20261211-101500","project":"shop","workspace":"feat-cart","started":"2026-12-11T10:15:00+01:00","stopped":null,"ended":null,"ports":{"backend":9100},"repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","port":9100,"head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":[],"ended":null,"outcome":null,"code":null,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500/repos/shop-backend/terminal.log","files":null}],"state":"running","path":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500"}]}
 ```
 
 `runs` lists every `octok up` running now, of every project, each one as the document of [`octok logs`](#octok-logs); `[]` when none runs.
@@ -306,7 +307,7 @@ One document per line, until every repository has ended.
 One document, the summary of the run: it names the logs and never holds them.
 
 ```json
-{"schema":1,"run":"20261129-153012","project":"shop","workspace":"feat-login","started":"2026-11-29T15:30:12+01:00","stopped":null,"ended":"2026-11-29T15:30:14+01:00","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/login","head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":["logs"],"ended":"2026-11-29T15:30:14+01:00","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/terminal.log","files":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/files"}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
+{"schema":1,"run":"20261129-153012","project":"shop","workspace":"feat-login","started":"2026-11-29T15:30:12+01:00","stopped":null,"ended":"2026-11-29T15:30:14+01:00","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/login","port":9005,"head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":["logs"],"ended":"2026-11-29T15:30:14+01:00","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/terminal.log","files":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/files"}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
 ```
 
 | Field | Meaning |
@@ -320,6 +321,7 @@ One document, the summary of the run: it names the logs and never holds them.
 | `repos` | The repositories the run started; with `<repo>`, that one only. |
 | `repos[].location` | Where the repository ran, as [`location`](#names-used-in-every-document). |
 | `repos[].branch` | The branch at the start, `null` on a detached HEAD. |
+| `repos[].port` | The env value `PORT` of the repository, `null` when it has none or it is not a port. |
 | `repos[].head` | The full hash of `HEAD` of the checkout when the run started. |
 | `repos[].ended`, `outcome`, `code`, `signal` | How the repository ended, as in `exited` of [`octok up`](#octok-up); all `null` until it ends. |
 | `repos[].logs` | The paths of the [log files](../commands/logs.md#rules) of the repository when the run started. |

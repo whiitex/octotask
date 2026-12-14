@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Display;
 use std::fs;
 use std::io::{self, IsTerminal, Write};
@@ -493,7 +493,7 @@ pub(crate) fn print_status(status: &Status) {
 }
 
 /// `run.json` with the state and the paths of the run and of each repo, `key` only when given.
-fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
+pub(crate) fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
     let repos: Vec<serde_json::Value> = run
         .summary
         .repos
@@ -534,7 +534,7 @@ fn print_run_rows(run: &Run) {
     println!("{}", run.path.display());
 }
 
-/// Every live run: a line with its project, workspace and ports, then a row per repo.
+/// Every live run: a line with its project and workspace, then a row per repo with its address.
 pub(crate) fn print_services(out: Output, runs: &[Run]) {
     let runs_documents: Vec<_> = runs.iter().map(|run| run_document(run, None)).collect();
     out.result(&json!({"runs": runs_documents}), |_| {
@@ -549,24 +549,66 @@ pub(crate) fn print_services(out: Output, runs: &[Run]) {
 
 fn print_service_rows(run: &Run) {
     let summary = &run.summary;
-    match summary.ports.is_empty() {
-        true => println!("{}  {}", summary.project, summary.workspace),
+    let mut other_ports = summary.ports.clone();
+    other_ports.retain(|_, port| !summary.repos.iter().any(|repo| repo.port == Some(*port)));
+    match other_ports.is_empty() {
+        true => println!("[{}]  {}", summary.project, summary.workspace),
         false => println!(
-            "{}  {}  ports: {}",
+            "[{}]  {}  ports: {}",
             summary.project,
             summary.workspace,
-            ports_text(&summary.ports)
+            ports_text(&other_ports)
         ),
     }
     let labels: Vec<&str> = summary.repos.iter().map(RepoRun::label).collect();
+    let states: Vec<String> = summary
+        .repos
+        .iter()
+        .map(|repo| how_it_ended(repo, run.state))
+        .collect();
     let label_width = max_width(labels.iter().copied());
     let location_width = max_width(summary.repos.iter().map(|repo| repo.location.as_str()));
-    for (repo, label) in summary.repos.iter().zip(labels) {
-        println!(
-            "  {label:label_width$}  {:location_width$}  {}",
-            repo.location,
-            how_it_ended(repo, run.state)
-        );
+    let state_width = max_width(states.iter().map(String::as_str));
+    for ((repo, label), state) in summary.repos.iter().zip(labels).zip(states) {
+        let location = &repo.location;
+        match address_of(repo) {
+            Some(address) => println!(
+                "  {label:label_width$}  {location:location_width$}  {state:state_width$}  {address}"
+            ),
+            None => println!("  {label:label_width$}  {location:location_width$}  {state}"),
+        }
+    }
+}
+
+/// `<label>: <state>` for each repo of the runs of a workspace, `runs` being newest first:
+/// only the last start of a repo is shown.
+pub(crate) fn print_service_addresses(runs: &[Run]) {
+    let mut shown = HashSet::new();
+    for run in runs {
+        for repo in &run.summary.repos {
+            if !shown.insert(&repo.key) {
+                continue;
+            }
+            let state = how_it_ended(repo, run.state);
+            match address_of(repo) {
+                Some(address) => println!("{}: {state} at {address}", repo.label()),
+                None => println!("{}: {state}", repo.label()),
+            }
+        }
+    }
+}
+
+/// `<host>:<port>` of a repo that has a port and has not ended.
+fn address_of(repo: &RepoRun) -> Option<String> {
+    let port = repo.port.filter(|_| repo.outcome.is_none())?;
+    Some(format!("{}:{port}", host_of(repo)))
+}
+
+/// The machine of the repo, without the user that `ssh` takes before it.
+fn host_of(repo: &RepoRun) -> &str {
+    match repo.location.split_once(':') {
+        Some((host, _)) => host.rsplit('@').next().unwrap_or(host),
+        None => "localhost",
     }
 }
 

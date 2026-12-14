@@ -14,7 +14,7 @@ What `octok status` prints for a project: its repositories, its workspaces, the 
 |---|---|
 | `octok status` | Prints the project, its repositories, its workspaces and the orphan caches. |
 | `octok status -p <project>` | Does the same for the named project. |
-| `octok status --services` | Lists every `octok up` running now, of every project, with its ports and where each repository runs. |
+| `octok status --services` | Lists every `octok up` running now, of every project, with where each repository runs and its address. |
 | `octok status --json` | Prints one document with the same information and more detail: see [JSON output](../agents/json-output.md). |
 
 ## Rules
@@ -147,14 +147,17 @@ Two workspaces of `shop` and one of `blog`:
 
 ```text
 $ octok status --services
-shop  feat-cart  ports: backend=9100 frontend=23411
-  frontend  local                          running
-  backend   api-dev-1:/home/you/.octotask  running
-shop  feat-login  ports: backend=9005 frontend=17240
-  backend   api-dev-1:/home/you/.octotask  running
-blog  main
+[shop]  feat-cart
+  frontend  local                          running  localhost:23411
+  backend   api-dev-1:/home/you/.octotask  running  api-dev-1:9100
+[shop]  feat-login  ports: frontend=17240
+  backend  api-dev-1:/home/you/.octotask  running  api-dev-1:9005
+[blog]  main
   site  local  failed (exit code 1)
 ```
+
+The last column is the machine and the `PORT` of the env of each repository that is still running, when it has one.
+`ports:` names the ports chosen for the run that are the `PORT` of none of its repositories.
 
 ## Related pages
 
