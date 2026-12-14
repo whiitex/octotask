@@ -21,6 +21,7 @@
 - [Opening in an editor](commands/open.md)
 - [Dev changes](commands/dev.md)
 - [Status](commands/status.md)
+- [Status line](commands/statusline.md)
 - [Built-in documentation](commands/docs.md)
 
 # Guides

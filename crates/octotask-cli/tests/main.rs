@@ -176,8 +176,27 @@ impl Env {
             // Not the terminal of whoever runs the tests, where `octok up` would open panes.
             .env_remove("WEZTERM_PANE")
             .env_remove("TERM_PROGRAM")
+            // Not the Claude Code session that may run the tests.
+            .env_remove("CLAUDE_CODE_SESSION_ID")
             .args(args);
         cmd
+    }
+
+    /// `octok` as Claude Code runs it in the session `session`.
+    fn octok_in_session(&self, session: &str, args: &[&str]) -> Command {
+        let mut cmd = self.octok(args);
+        cmd.env("CLAUDE_CODE_SESSION_ID", session);
+        cmd
+    }
+
+    /// What `octok statusline` prints for the session `session` whose folder is `dir`.
+    fn statusline(&self, session: &str, dir: &Path) -> String {
+        let input = serde_json::json!({"session_id": session, "cwd": dir, "version": "2.1.275"});
+        let out = assert_cmd::Command::from_std(self.octok(&["statusline"]))
+            .write_stdin(input.to_string())
+            .assert()
+            .success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
     }
 
     fn json(&self, args: &[&str]) -> serde_json::Value {
@@ -6948,4 +6967,98 @@ fn up_of_another_repo_of_a_running_workspace_gets_its_ports() {
     );
     api.signal("-INT");
     assert_eq!(api.finish().0, Some(130));
+}
+
+#[test]
+fn statusline_shows_the_branch_the_session_opened_last() {
+    let env = Env::with_a_pull_request();
+    let elsewhere = env.machine_dir();
+    assert_eq!(env.statusline("s1", &elsewhere), "");
+
+    env.octok_in_session("s1", &["branch", "feat/cart", "--json"])
+        .assert()
+        .success();
+    assert_eq!(
+        env.statusline("s1", &elsewhere),
+        "octok: \u{1b}[36mfeat/cart\u{1b}[0m\n"
+    );
+    assert_eq!(env.statusline("s2", &elsewhere), "");
+
+    env.octok_in_session("s1", &["pr", "review", "--pr", "backend=12"])
+        .assert()
+        .success();
+    assert_eq!(
+        env.statusline("s1", &elsewhere),
+        "octok: \u{1b}[36mpr-backend-12\u{1b}[0m\n"
+    );
+
+    env.octok_in_session("s1", &["checkout", "feat/cart"])
+        .assert()
+        .success();
+    env.octok_in_session("s1", &["checkout", "feat/unknown"])
+        .assert()
+        .failure();
+    assert_eq!(
+        env.statusline("s1", &elsewhere),
+        "octok: \u{1b}[36mfeat/cart\u{1b}[0m\n"
+    );
+
+    env.octok(&["rm", "feat/cart"]).assert().success();
+    assert_eq!(env.statusline("s1", &elsewhere), "");
+}
+
+#[test]
+fn statusline_falls_back_to_the_workspace_of_the_folder() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    assert_eq!(
+        env.statusline("s1", &env.workspace_dir("feat-login")),
+        "octok: \u{1b}[36mfeat/login\u{1b}[0m\n"
+    );
+}
+
+#[test]
+fn statusline_json_names_the_project_and_the_branch() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok_in_session("s1", &["branch", "feat/login"])
+        .assert()
+        .success();
+    let document = |input: &str| -> serde_json::Value {
+        let out = assert_cmd::Command::from_std(env.octok(&["statusline", "--json"]))
+            .write_stdin(input)
+            .assert()
+            .success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    };
+
+    assert_eq!(
+        document(r#"{"session_id":"s1"}"#),
+        serde_json::json!({"schema": 1, "project": "deeptree", "branch": "feat/login"})
+    );
+    assert_eq!(
+        document("{}"),
+        serde_json::json!({"schema": 1, "project": null, "branch": null})
+    );
+}
+
+#[test]
+fn statusline_refuses_input_that_is_not_json() {
+    let env = Env::new();
+    assert_cmd::Command::from_std(env.octok(&["statusline"]))
+        .write_stdin("not json")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::starts_with("error: stdin: "));
+}
+
+#[test]
+fn a_workspace_opens_even_when_its_session_cannot_be_saved() {
+    let env = Env::with_repos(&["frontend"]);
+    fs::write(env.dir.path().join("sessions"), "").unwrap();
+
+    env.octok_in_session("s1", &["branch", "feat/login"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning: "));
 }

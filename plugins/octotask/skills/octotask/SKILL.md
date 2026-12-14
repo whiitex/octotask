@@ -86,6 +86,7 @@ Reading a page is the one exception to `--json`: the page is the same Markdown e
 
    A repository whose remote has the branch gets it, and any other repository gets a new branch with that name from its base.
    On a workspace that is already there it changes nothing and prints its paths again.
+   Run it whenever you move to a workspace, even if you know its path: in Claude Code the status line of the user shows the branch of the last one you opened.
    It creates the workspace whenever a remote has the branch, even one you removed a moment ago, so do not use it only to look.
    Exit 3 with `branch_not_found` means no remote has the branch: create it with `octok branch`.
 
@@ -172,6 +173,7 @@ These lose work or change what the user set up, so ask first and run them only o
 | `octok up --branch <branch> --json` | Starts every repository of the workspace that has a run command, and stays attached until they end. |
 | `octok logs [<repo>] --branch <branch> --json` | Shows the last run of `octok up` in the workspace: how each repository ended, in `terminal` the file of what it printed, and in `files` the folder of the copies of its log files. `--run <id>` reads an older one. |
 | `octok open <editor> --branch <branch> --json` | Opens each repository of the workspace in a window of `code`, `cursor`, `windsurf` or `codium`, a remote one through Remote-SSH. Exit 6 when a window failed. |
+| `octok statusline` | The command of the status line of Claude Code, which shows the branch of the workspace. Run only by Claude Code: when the user wants that line, send them to `octok docs commands/statusline`. |
 | `octok docs <topic>` | Prints a page of the documentation of the installed `octok`. `octok docs` lists the pages. Needs no project. |
 
 A repository is named by its `key` or its `alias` wherever a command takes one.

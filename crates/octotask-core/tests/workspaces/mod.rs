@@ -6,6 +6,7 @@ mod log_files;
 mod project;
 mod repos;
 mod runs;
+mod session;
 mod up;
 mod workspace;
 

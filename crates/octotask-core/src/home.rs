@@ -92,6 +92,15 @@ impl Home {
         self.dev_changes_dirs(project).join(repo)
     }
 
+    pub fn sessions_dir(&self) -> PathBuf {
+        self.root.join("sessions")
+    }
+
+    /// The workspace a session of a coding agent works in.
+    pub fn session_file(&self, session: &str) -> PathBuf {
+        self.sessions_dir().join(format!("{session}.json"))
+    }
+
     /// Held while `octok up` chooses its ports, until its run folder says which.
     pub fn ports_lock_file(&self) -> PathBuf {
         self.root.join("ports.lock")

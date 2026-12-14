@@ -7,6 +7,7 @@ mod widgets;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,14 +17,16 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
     Editor, Error, Gh, Git, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
-    Placement, Project, PullRequest, Registry, RepoChanges, Result, Running, Ssh, Stopper,
-    Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch, checkout_workspace,
+    Placement, Project, PullRequest, Registry, RepoChanges, Result, Running, SessionWorkspace, Ssh,
+    Stopper, Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch, checkout_workspace,
     create_workspace, dev_changes, fetch_repos, find_run, live_runs, locate_workspace, open_panes,
-    open_workspace, pull_workspace, register_repo, remove_project, remove_workspace,
-    remove_workspace_and_logs, resolve_location, review_workspace, save_dev_changes,
-    set_project_location, start_workspace, status, unregister_repo, update_repo,
-    update_workspace_repo, validate_branch, workspace_name, workspace_path,
+    open_workspace, pull_workspace, register_repo, remember_session, remove_project,
+    remove_workspace, remove_workspace_and_logs, resolve_location, review_workspace,
+    save_dev_changes, session_workspace, set_project_location, start_workspace, status,
+    unregister_repo, update_repo, update_workspace_repo, validate_branch, workspace_name,
+    workspace_path,
 };
+use serde::Deserialize;
 use serde_json::json;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -174,6 +177,12 @@ enum Command {
         #[arg(long)]
         services: bool,
     },
+    /// Print the workspace of a Claude Code session, as a command for its status line
+    ///
+    /// Reads on stdin the JSON that Claude Code gives to a status line. Prints the branch of
+    /// the workspace the session opened last, else of the one that contains its folder, and
+    /// nothing when there is none. Needs no project.
+    Statusline,
     /// Type the passphrase of an ssh key once: `ssh-add` asks for it and keeps it
     SetSshPassphrase {
         /// Machine whose key to unlock (defaults to every other machine of the project)
@@ -681,6 +690,7 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             let project = registry.load_project(&resolve_project()?)?;
             out.result(&status(registry.home(), &project)?, print_status);
         }
+        Command::Statusline => statusline(registry.home(), out)?,
         Command::Docs { .. } => unreachable!("handled before the home is read"),
     }
     Ok(ExitCode::SUCCESS)
@@ -1007,6 +1017,7 @@ fn open(
         request.allow_stale_dev,
     )?;
     let name = workspace_name(request.branch);
+    remember_claude_session(registry.home(), project_name, request.branch);
     print_workspace(out, project_name, &name, &workspace);
     Ok(())
 }
@@ -1105,6 +1116,7 @@ fn review(registry: &Registry, project_name: &str, args: &ReviewArgs, out: Outpu
         &placement,
         args.allow_stale_dev,
     )?;
+    remember_claude_session(registry.home(), project_name, &branch);
     print_workspace(out, project_name, &workspace_name(&branch), &workspace);
     Ok(())
 }
@@ -1384,6 +1396,34 @@ fn open_editor(
     Ok(report_exit_code(&report.repos))
 }
 
+/// The part octok reads of what Claude Code gives to a status line.
+#[derive(Deserialize)]
+struct StatusLineInput {
+    session_id: Option<String>,
+    cwd: Option<PathBuf>,
+}
+
+fn statusline(home: &Home, out: Output) -> Result<()> {
+    let input: StatusLineInput =
+        serde_json::from_reader(io::stdin()).map_err(|error| Error::Parse {
+            path: "stdin".into(),
+            message: error.to_string(),
+        })?;
+    let workspace = session_workspace(home, input.session_id.as_deref(), input.cwd.as_deref())?;
+    let document = json!({
+        "project": workspace.as_ref().map(|workspace| &workspace.project),
+        "branch": workspace.as_ref().map(|workspace| &workspace.branch),
+    });
+    out.result(&document, |_| {
+        if let Some(workspace) = &workspace {
+            // Claude Code shows the colors, but reads them from a pipe.
+            let branch = console::style(&workspace.branch).cyan().force_styling(true);
+            println!("octok: {branch}");
+        }
+    });
+    Ok(())
+}
+
 /// Asks for a stop at Ctrl-C, and when octok is told to end or loses its terminal.
 /// Returns the flag that says whether that happened.
 fn stop_on_signal(stopper: Stopper) -> Arc<AtomicBool> {
@@ -1421,6 +1461,23 @@ fn target_workspace(
             .ok()
             .and_then(|dir| locate_workspace(registry.home(), &dir))
             .ok_or(Error::NotInWorkspace(usage)),
+    }
+}
+
+/// Saves the workspace for `octok statusline` when Claude Code runs this command.
+fn remember_claude_session(home: &Home, project_name: &str, branch: &str) {
+    let Some(session) = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|session| !session.is_empty())
+    else {
+        return;
+    };
+    let workspace = SessionWorkspace {
+        project: project_name.to_string(),
+        branch: branch.to_string(),
+    };
+    if let Err(error) = remember_session(home, &session, &workspace) {
+        eprintln!("warning: the status line will not show `{branch}`: {error}");
     }
 }
 
