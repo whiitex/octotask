@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::cache::{Cache, orphan_caches};
 use super::dev::Store;
 use super::repos::RepoResult;
+use super::session::forget_sessions;
 use crate::adapters::{Files, origin_ref};
 use crate::config::validate_branch;
 use crate::{Commit, Error, Git, Home, Location, Project, Registry, Repo, Result};
@@ -253,6 +254,7 @@ pub fn remove_workspace(
     }
     forget_placement(registry, &project, &name)?;
     forget_settings(registry, &project, &name)?;
+    forget_sessions(registry.home(), &project.name, Some(&name))?;
     Ok(name)
 }
 

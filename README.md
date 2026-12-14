@@ -161,6 +161,15 @@ codex plugin marketplace add whiitex/octotask
 codex plugin add octotask@octotask
 ```
 
+In Claude Code, `octok statusline` keeps the branch of the workspace in view, ready for `octok up --branch` and `octok open`.
+Add it to `~/.claude/settings.json`:
+
+```json
+{ "statusLine": { "type": "command", "command": "octok statusline" } }
+```
+
+See [Status line](https://whiitex.github.io/octotask/commands/statusline.html).
+
 With `--json` every command prints its result as JSON on stdout and never asks a question, and its exit code says how it failed.
 See [Driving octok from an agent](https://whiitex.github.io/octotask/agents/overview.html) and [JSON output](https://whiitex.github.io/octotask/agents/json-output.html).
 

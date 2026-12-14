@@ -34,6 +34,8 @@ Another agent: use the [`skills`](https://github.com/vercel-labs/skills) install
 npx skills add whiitex/octotask
 ```
 
+In Claude Code, [`octok statusline`](../commands/statusline.md) also shows the branch the agent works on, once you add it to your settings.
+
 ### What the skill does
 
 When a task touches more than one repository of a project, the agent:

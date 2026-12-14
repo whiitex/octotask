@@ -1,5 +1,6 @@
 use super::cache::Cache;
 use super::repos::dev_store;
+use super::session::forget_sessions;
 use super::workspace::workspace_names;
 use crate::adapters::Files;
 use crate::{Error, Home, Location, Registry, Result};
@@ -29,6 +30,7 @@ pub fn remove_project(registry: &Registry, name: &str, force: bool) -> Result<()
         }
     }
     Files::new(&Location::Local).remove_dir_all(&home.project_logs_dir(&name))?;
+    forget_sessions(home, &name, None)?;
     registry.remove_project(&name)
 }
 

@@ -191,6 +191,14 @@ The same with and without `--json`.
 
 `octok open` opens nothing and prints a failure, with no `repos`, for: a missing workspace (`workspace_not_found`, 3), a chosen repository not registered (`repo_not_found`, 3) or without a checkout (`no_worktree`, 3), no workspace told from the current folder (`not_in_workspace`, 2), an editor not installed (`tool_not_found`, 7), a machine that does not answer over ssh (`ssh`, 7, before any window opens).
 
+### `octok statusline`
+
+```json
+{"schema":1,"project":"shop","branch":"feat/login"}
+```
+
+Both are `null` when the session has no workspace: see [Status line](../commands/statusline.md).
+
 ### `octok project init`, `octok project set`
 
 ```json
