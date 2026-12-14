@@ -48,7 +48,7 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
 - **One repository:** `octok logs <repo>` reads the last run that started that repository, even if a later run did not.
   With `--run <id>`, that run must have started it.
 - **Never saved:** env values, and the text of the `setup` and `run` commands outside the `$` lines of `terminal.log` and `timeline.log`.
-  `run.json` and the document of `octok logs` hold neither, and never a log.
+  `run.json` and the document of `octok logs` hold neither, except the port in the env value `PORT`, and never a log.
 - **Secrets:** a log, or a copied log file, holds whatever a command printed or wrote, secrets included.
   It stays on this machine, outside the checkouts.
 - **After `octok rm`:** the logs of a workspace stay, and `octok logs -b <branch>` still reads them.
@@ -154,7 +154,7 @@ $ octok up backend --json
 {"schema":1,"event":"output","repo":"shop-backend","line":"listening"}
 {"schema":1,"event":"exited","repo":"shop-backend","code":2,"signal":null,"outcome":"failed"}
 $ octok logs --json
-{"schema":1,"run":"[..]","project":"shop","workspace":"feat-cart","started":"[..]","stopped":null,"ended":"[..]","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","head":"de0859773f10821a8ae2ee138dc2bd158b53fd46","logs":[],"ended":"[..]","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/[..]/repos/shop-backend/terminal.log","files":null}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
+{"schema":1,"run":"[..]","project":"shop","workspace":"feat-cart","started":"[..]","stopped":null,"ended":"[..]","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","port":null,"head":"de0859773f10821a8ae2ee138dc2bd158b53fd46","logs":[],"ended":"[..]","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/[..]/repos/shop-backend/terminal.log","files":null}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
 ```
 
 ## Example: copy the log files

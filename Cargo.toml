@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/octotask-core", "crates/octotask-cli"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -12,4 +12,4 @@ readme = "README.md"
 
 # The CLI needs the core of its own release: raise this version with the one above.
 [workspace.dependencies]
-octotask-core = { path = "crates/octotask-core", version = "=0.2.0" }
+octotask-core = { path = "crates/octotask-core", version = "=0.3.0" }

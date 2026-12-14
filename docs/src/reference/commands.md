@@ -37,6 +37,7 @@ Commands:
 - [`octok dev`](#octok-dev): Manage the dev changes: what every new workspace gets and no commit contains
 - [`octok pr`](#octok-pr): Work with pull requests
 - [`octok status`](#octok-status): Show the project, its repos and the checkouts of every workspace
+- [`octok statusline`](#octok-statusline): Print the workspace of a Claude Code session, as a command for its status line
 - [`octok set-ssh-passphrase`](#octok-set-ssh-passphrase): Type the passphrase of an ssh key once: `ssh-add` asks for it and keeps it
 - [`octok docs`](#octok-docs): Print the documentation of this version of octok: the list of its pages, or one page
 
@@ -460,6 +461,18 @@ Usage: octok status [OPTIONS]
 Options:
 
 - `--services`: Show instead every `octok up` running now, of every project: its repos, where they run and its ports
+
+## `octok statusline`
+
+Print the workspace of a Claude Code session, as a command for its status line
+
+Reads on stdin the JSON that Claude Code gives to a status line.
+Prints the branch of the workspace the session opened or started last, else of the one that contains its folder, then a line per repo that `octok up` runs there, and nothing when there is no workspace.
+Needs no project.
+
+```text
+Usage: octok statusline [OPTIONS]
+```
 
 ## `octok set-ssh-passphrase`
 

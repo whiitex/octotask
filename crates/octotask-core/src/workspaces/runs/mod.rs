@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, Result};
 
 pub(crate) use reader::last_ports;
-pub use reader::{Run, RunState, find_run, live_runs};
+pub use reader::{Run, RunState, find_run, live_runs, live_runs_of};
 pub(crate) use writer::{RepoStart, RunLog};
 
 const SIGKILL: i32 = 9;
@@ -99,6 +99,9 @@ pub struct RepoRun {
     /// `local`, or `<host>:<path>`, as in every document.
     pub location: String,
     pub branch: Option<String>,
+    /// The env value `PORT` of the repo, when it is a port.
+    #[serde(default)]
+    pub port: Option<u16>,
     /// The full hash of `HEAD` at the start.
     pub head: String,
     /// The log paths of the repo, whose changed files are copied to `files_dir`.

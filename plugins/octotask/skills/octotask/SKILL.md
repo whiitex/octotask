@@ -86,6 +86,7 @@ Reading a page is the one exception to `--json`: the page is the same Markdown e
 
    A repository whose remote has the branch gets it, and any other repository gets a new branch with that name from its base.
    On a workspace that is already there it changes nothing and prints its paths again.
+   Run it whenever you move to a workspace, even if you know its path: in Claude Code the status line of the user shows the branch of the last one you opened, and its services.
    It creates the workspace whenever a remote has the branch, even one you removed a moment ago, so do not use it only to look.
    Exit 3 with `branch_not_found` means no remote has the branch: create it with `octok branch`.
 
@@ -172,6 +173,7 @@ These lose work or change what the user set up, so ask first and run them only o
 | `octok up --branch <branch> --json` | Starts every repository of the workspace that has a run command, and stays attached until they end. |
 | `octok logs [<repo>] --branch <branch> --json` | Shows the last run of `octok up` in the workspace: how each repository ended, in `terminal` the file of what it printed, and in `files` the folder of the copies of its log files. `--run <id>` reads an older one. |
 | `octok open <editor> --branch <branch> --json` | Opens each repository of the workspace in a window of `code`, `cursor`, `windsurf` or `codium`, a remote one through Remote-SSH. Exit 6 when a window failed. |
+| `octok statusline` | The command of the status line of Claude Code, which shows the branch of the workspace and where its services run. Run only by Claude Code: when the user wants that line, send them to `octok docs commands/statusline`. |
 | `octok docs <topic>` | Prints a page of the documentation of the installed `octok`. `octok docs` lists the pages. Needs no project. |
 
 A repository is named by its `key` or its `alias` wherever a command takes one.
@@ -187,6 +189,12 @@ After a failure, read `octok logs --branch <branch> --json` first: `repos[].outc
 A log holds whatever a command printed, secrets included: quote only the lines that matter.
 Stop it with SIGINT. It then stops every repository and exits with 130.
 Inside a checkout, `octok up --json` alone starts the workspace of that folder.
+
+Start it as a background command of your own session, such as the background Bash of Claude Code, so that the services end with the session.
+Never detach it, with `tmux`, `screen`, `nohup`, `setsid` or `&`: its services would stay on after you, with nobody to stop them.
+Only when the user asks for services that outlive the session, tell them to run `octok up --branch <branch>` in a terminal of their own.
+Stop the services you started once the user no longer needs them, by stopping that background command.
+Before starting a workspace, look in `octok status --services --json` for a run of it, and do not start it twice.
 
 The run command of a repository is set by the user and is never printed, so the only way to know that one is missing is to try.
 Exit 3 with `nothing_to_run` or `no_run_command` means a repository has none: ask the user for it, and do not make one up.

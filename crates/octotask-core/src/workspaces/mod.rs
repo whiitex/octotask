@@ -9,6 +9,7 @@ mod ports;
 mod project;
 mod repos;
 mod runs;
+mod session;
 mod up;
 mod workspace;
 
@@ -20,7 +21,10 @@ pub use repos::{
     FetchOutcome, NewRepo, RepoChanges, RepoResult, WorkspaceRepoChanges, check_remote_branch,
     fetch_repos, register_repo, unregister_repo, update_repo, update_workspace_repo,
 };
-pub use runs::{Outcome, RepoRun, Run, RunState, RunSummary, find_run, live_runs, plain_text};
+pub use runs::{
+    Outcome, RepoRun, Run, RunState, RunSummary, find_run, live_runs, live_runs_of, plain_text,
+};
+pub use session::{SessionWorkspace, remember_session, session_workspace};
 pub use up::{Running, Stopper, UpEvent, start_workspace};
 pub use workspace::{
     Checkout, CheckoutOutcome, NewCheckout, NewWorkspace, Placement, PullOutcome, RepoStatus,

@@ -316,18 +316,24 @@ fn repos_to_run<'a>(
 fn repo_starts<'a>(to_run: &'a [(Member, Commands)]) -> Result<Vec<RepoStart<'a>>> {
     to_run
         .iter()
-        .map(|(member, _)| {
+        .map(|(member, commands)| {
             let git = member.git();
             Ok(RepoStart {
                 key: member.key,
                 alias: member.repo.alias.as_deref(),
                 location: member.location.to_string(),
                 branch: git.current_branch()?,
+                port: port_in(&commands.env),
                 head: git.full_hash("HEAD")?,
                 logs: &member.repo.logs,
             })
         })
         .collect()
+}
+
+fn port_in(env: &[(String, String)]) -> Option<u16> {
+    let (_, value) = env.iter().find(|(name, _)| name == "PORT")?;
+    value.parse().ok()
 }
 
 /// Marks the start of the logs of each repo that has log paths, once `rsync` is there to copy them.

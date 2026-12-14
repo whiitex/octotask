@@ -76,16 +76,15 @@ pub fn live_runs(home: &Home) -> Result<Vec<Run>> {
     let mut live = Vec::new();
     for project in sub_dirs(&home.logs_root())? {
         for workspace in sub_dirs(&project)? {
-            for run in list_runs(&workspace)? {
-                if is_live(&run.path)?
-                    && let Some(summary) = read_summary(&run.path)?
-                {
-                    live.push(Run::with_state(run.path, summary));
-                }
-            }
+            live.extend(live_runs_in(&workspace)?);
         }
     }
     Ok(live)
+}
+
+/// The runs of one workspace that an `octok up` holds now, newest first.
+pub fn live_runs_of(home: &Home, project: &str, workspace: &str) -> Result<Vec<Run>> {
+    live_runs_in(&home.workspace_logs_dir(project, workspace))
 }
 
 /// The port chosen for each name by the last run of the workspace that chose one.
@@ -104,6 +103,18 @@ pub(crate) fn last_ports(
         }
     }
     Ok(ports)
+}
+
+fn live_runs_in(runs_dir: &Path) -> Result<Vec<Run>> {
+    let mut live = Vec::new();
+    for run in list_runs(runs_dir)? {
+        if is_live(&run.path)?
+            && let Some(summary) = read_summary(&run.path)?
+        {
+            live.push(Run::with_state(run.path, summary));
+        }
+    }
+    Ok(live)
 }
 
 /// The folders in `dir`, none when it does not exist.
