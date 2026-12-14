@@ -133,7 +133,7 @@ Every repository with a run command starts in its checkout, after its setup comm
 In WezTerm, and in Ghostty on macOS, each repository opens in a pane of its own on the right; elsewhere, with `--inline` or with `--json`, the output is shown together with the name in front.
 A value shared between repositories is written once and read by the others, and a workspace can override it to run beside another one.
 A port declared with `octok project set --port` is chosen by `octok up` among the allowed ones: free on every machine that uses it, the same for the backend and the frontend that calls it, and kept across runs of the workspace.
-`octok status --services` lists every `octok up` running, of every project, with its ports and machines.
+`octok status --services` lists every `octok up` running, of every project, with the machine and the address of each repository.
 `octok project show` and `octok repo show <repo>` print the saved settings.
 Each run is saved in `~/.octotask/logs`, on this machine: `octok logs` shows how each repository ended, and `octok logs <repo>` prints what it printed.
 `octok rm` keeps the logs of a workspace, and `octok rm --logs` deletes them too.

@@ -6923,11 +6923,12 @@ fn status_services_lists_the_live_runs_of_every_project() {
 
     let text = env.stdout(&["status", "--services"]);
     assert!(
-        text.contains(&format!("deeptree  feat-login  ports: api={port}\n")),
+        text.contains(&format!(
+            "[deeptree]  feat-login\n  api  local  running  localhost:{port}\n"
+        )),
         "{text}"
     );
-    assert!(text.contains("  api  local  running\n"), "{text}");
-    assert!(text.contains("side  feat-x\n"), "{text}");
+    assert!(text.contains("[side]  feat-x\n"), "{text}");
     assert!(text.contains("  tool  local  running\n"), "{text}");
 
     let services = env.json(&["status", "--services", "--json"]);
@@ -6946,6 +6947,25 @@ fn status_services_lists_the_live_runs_of_every_project() {
         env.json(&["status", "--services", "--json"])["runs"],
         serde_json::json!([])
     );
+}
+
+#[test]
+fn status_services_names_the_ports_of_no_listed_repo() {
+    let port = free_port();
+    let env = with_a_port(&port.to_string(), "exec sleep 60");
+    env.octok(&["repo", "set", "web", "--run", "echo ready; exec sleep 60"])
+        .assert()
+        .success();
+    let mut up = Up::start_with(&env, &["up", "web", "--branch", "feat/login"]);
+    up.wait_for_line("web | ready");
+
+    assert_eq!(
+        env.stdout(&["status", "--services"]),
+        format!("[deeptree]  feat-login  ports: api={port}\n  web  local  running\n")
+    );
+
+    up.signal("-INT");
+    up.finish();
 }
 
 #[test]
