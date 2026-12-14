@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Display;
 use std::fs;
 use std::io::{self, IsTerminal, Write};
@@ -493,7 +493,7 @@ pub(crate) fn print_status(status: &Status) {
 }
 
 /// `run.json` with the state and the paths of the run and of each repo, `key` only when given.
-fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
+pub(crate) fn run_document(run: &Run, key: Option<&str>) -> serde_json::Value {
     let repos: Vec<serde_json::Value> = run
         .summary
         .repos
@@ -567,6 +567,32 @@ fn print_service_rows(run: &Run) {
             repo.location,
             how_it_ended(repo, run.state)
         );
+    }
+}
+
+/// `<label>: <state>` for each repo of the runs of a workspace, `runs` being newest first:
+/// only the last start of a repo is shown.
+pub(crate) fn print_service_addresses(runs: &[Run]) {
+    let mut shown = HashSet::new();
+    for run in runs {
+        for repo in &run.summary.repos {
+            if !shown.insert(&repo.key) {
+                continue;
+            }
+            let state = how_it_ended(repo, run.state);
+            match repo.port.filter(|_| repo.outcome.is_none()) {
+                Some(port) => println!("{}: {state} at {}:{port}", repo.label(), host_of(repo)),
+                None => println!("{}: {state}", repo.label()),
+            }
+        }
+    }
+}
+
+/// The machine of the repo, without the user that `ssh` takes before it.
+fn host_of(repo: &RepoRun) -> &str {
+    match repo.location.split_once(':') {
+        Some((host, _)) => host.rsplit('@').next().unwrap_or(host),
+        None => "localhost",
     }
 }
 

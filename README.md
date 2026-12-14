@@ -161,11 +161,11 @@ codex plugin marketplace add whiitex/octotask
 codex plugin add octotask@octotask
 ```
 
-In Claude Code, `octok statusline` keeps the branch of the workspace in view, ready for `octok up --branch` and `octok open`.
+In Claude Code, `octok statusline` keeps in view the branch of the workspace, ready for `octok up --branch` and `octok open`, and where each service of `octok up` runs, such as `backend: running at localhost:9005`.
 Add it to `~/.claude/settings.json`:
 
 ```json
-{ "statusLine": { "type": "command", "command": "octok statusline" } }
+{ "statusLine": { "type": "command", "command": "octok statusline", "refreshInterval": 5 } }
 ```
 
 See [Status line](https://whiitex.github.io/octotask/commands/statusline.html).

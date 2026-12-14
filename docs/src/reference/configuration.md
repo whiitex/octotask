@@ -17,7 +17,7 @@ Nothing is written outside it, except the control sockets of [ssh connections](.
 | `workspaces/<project>/<workspace>/<repo>` | The checkouts of a workspace: one git worktree of the cache for each repository. |
 | `dev/<project>/<repo>/` | The dev changes saved for a repository: `dev/changed`, `dev/new`, `base` and `filter.sh`. |
 | `logs/<project>/<workspace>/<run>/` | A run of `octok up`, and `latest` the last one: see [Logs](../commands/logs.md). |
-| `sessions/<session>.json` | The workspace that a Claude Code session opened last: see [Status line](../commands/statusline.md). |
+| `sessions/<session>.json` | The workspace that a Claude Code session opened or started last: see [Status line](../commands/statusline.md). |
 
 - **`<repo>`** is always the key of the repository, never its alias.
 - **A folder is created when first needed:** a new data folder is empty, and the first `octok project init` writes `registry.lock`, the project file and `config.yaml`.

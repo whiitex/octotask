@@ -28,6 +28,7 @@ pub(crate) struct RepoStart<'a> {
     pub(crate) alias: Option<&'a str>,
     pub(crate) location: String,
     pub(crate) branch: Option<String>,
+    pub(crate) port: Option<u16>,
     pub(crate) head: String,
     pub(crate) logs: &'a [String],
 }
@@ -187,6 +188,7 @@ impl RepoRun {
             alias: repo.alias.map(str::to_string),
             location: repo.location.clone(),
             branch: repo.branch.clone(),
+            port: repo.port,
             head: repo.head.clone(),
             logs: repo.logs.to_vec(),
             ended: None,

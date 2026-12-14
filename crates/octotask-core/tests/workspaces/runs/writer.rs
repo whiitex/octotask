@@ -16,6 +16,24 @@ use crate::up::{
 use crate::{PROJECT, head, permissions_are_enforced};
 
 #[test]
+fn a_run_says_the_port_in_the_env_of_each_repo() {
+    let repos = ["api", "web", "worker"].map(|repo| (repo, Some("true")));
+    let fx = workspace_with_commands(&repos);
+    set_env(&fx, "api", &[("PORT", "9005")]);
+    set_env(&fx, "web", &[("PORT", "not a port")]);
+
+    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let summary = run_json(running.logs());
+    running.wait(|_| {});
+
+    let ports = ["api", "web", "worker"].map(|key| {
+        let repos = summary["repos"].as_array().unwrap();
+        repos.iter().find(|repo| repo["key"] == key).unwrap()["port"].clone()
+    });
+    assert_eq!(ports, [Value::from(9005), Value::Null, Value::Null]);
+}
+
+#[test]
 fn a_run_writes_what_each_repo_printed_and_how_it_ended() {
     let fx = workspace_with_commands(&[
         ("api", Some("echo hello; exit 3")),

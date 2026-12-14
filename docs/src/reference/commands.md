@@ -467,7 +467,7 @@ Options:
 Print the workspace of a Claude Code session, as a command for its status line
 
 Reads on stdin the JSON that Claude Code gives to a status line.
-Prints the branch of the workspace the session opened last, else of the one that contains its folder, and nothing when there is none.
+Prints the branch of the workspace the session opened or started last, else of the one that contains its folder, then a line per repo that `octok up` runs there, and nothing when there is no workspace.
 Needs no project.
 
 ```text

@@ -19,11 +19,11 @@ use octotask_core::{
     Editor, Error, Gh, Git, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
     Placement, Project, PullRequest, Registry, RepoChanges, Result, Running, SessionWorkspace, Ssh,
     Stopper, Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch, checkout_workspace,
-    create_workspace, dev_changes, fetch_repos, find_run, live_runs, locate_workspace, open_panes,
-    open_workspace, pull_workspace, register_repo, remember_session, remove_project,
-    remove_workspace, remove_workspace_and_logs, resolve_location, review_workspace,
-    save_dev_changes, session_workspace, set_project_location, start_workspace, status,
-    unregister_repo, update_repo, update_workspace_repo, validate_branch, workspace_name,
+    create_workspace, dev_changes, fetch_repos, find_run, live_runs, live_runs_of,
+    locate_workspace, open_panes, open_workspace, pull_workspace, register_repo, remember_session,
+    remove_project, remove_workspace, remove_workspace_and_logs, resolve_location,
+    review_workspace, save_dev_changes, session_workspace, set_project_location, start_workspace,
+    status, unregister_repo, update_repo, update_workspace_repo, validate_branch, workspace_name,
     workspace_path,
 };
 use serde::Deserialize;
@@ -38,8 +38,9 @@ use prompts::{
 use utils::{
     Output, ProjectConfig, ProjectDocument, RepoConfig, RepoDocument, Report, parse_placement,
     placement_from, ports_text, print_dev_changes, print_fetch_report, print_open_report,
-    print_projects, print_pull_report, print_repos, print_run, print_services, print_status,
-    print_up_event, print_usage_failure, print_workspace, print_yaml, repo_label, report_exit_code,
+    print_projects, print_pull_report, print_repos, print_run, print_service_addresses,
+    print_services, print_status, print_up_event, print_usage_failure, print_workspace, print_yaml,
+    repo_label, report_exit_code, run_document,
 };
 use widgets::Spinner;
 
@@ -180,8 +181,9 @@ enum Command {
     /// Print the workspace of a Claude Code session, as a command for its status line
     ///
     /// Reads on stdin the JSON that Claude Code gives to a status line. Prints the branch of
-    /// the workspace the session opened last, else of the one that contains its folder, and
-    /// nothing when there is none. Needs no project.
+    /// the workspace the session opened or started last, else of the one that contains its
+    /// folder, then a line per repo that `octok up` runs there, and nothing when there is no
+    /// workspace. Needs no project.
     Statusline,
     /// Type the passphrase of an ssh key once: `ssh-add` asks for it and keeps it
     SetSshPassphrase {
@@ -1282,6 +1284,11 @@ fn up(
     let project = registry.load_project(&project_name)?;
     let running = start_workspace(registry.home(), &project, &workspace, &as_strs(repos))?;
     let interrupted = stop_on_signal(running.stopper());
+    let branch = match branch {
+        Some(branch) => branch.to_string(),
+        None => branch_of_current_dir(registry.home()).unwrap_or_else(|| workspace.clone()),
+    };
+    remember_claude_session(registry.home(), &project_name, &branch);
     let labels = running.labels();
     // First, so the lines below are printed at the width the panes leave: WezTerm loses text
     // when it rewraps the lines of a pane that shrinks.
@@ -1410,15 +1417,23 @@ fn statusline(home: &Home, out: Output) -> Result<()> {
             message: error.to_string(),
         })?;
     let workspace = session_workspace(home, input.session_id.as_deref(), input.cwd.as_deref())?;
+    let runs = match &workspace {
+        Some(workspace) => {
+            live_runs_of(home, &workspace.project, &workspace_name(&workspace.branch))?
+        }
+        None => Vec::new(),
+    };
     let document = json!({
         "project": workspace.as_ref().map(|workspace| &workspace.project),
         "branch": workspace.as_ref().map(|workspace| &workspace.branch),
+        "runs": runs.iter().map(|run| run_document(run, None)).collect::<Vec<_>>(),
     });
     out.result(&document, |_| {
         if let Some(workspace) = &workspace {
             // Claude Code shows the colors, but reads them from a pipe.
             let branch = console::style(&workspace.branch).cyan().force_styling(true);
             println!("octok: {branch}");
+            print_service_addresses(&runs);
         }
     });
     Ok(())
@@ -1462,6 +1477,12 @@ fn target_workspace(
             .and_then(|dir| locate_workspace(registry.home(), &dir))
             .ok_or(Error::NotInWorkspace(usage)),
     }
+}
+
+fn branch_of_current_dir(home: &Home) -> Option<String> {
+    let dir = std::env::current_dir().ok()?;
+    let workspace = session_workspace(home, None, Some(&dir)).ok()??;
+    Some(workspace.branch)
 }
 
 /// Saves the workspace for `octok statusline` when Claude Code runs this command.
