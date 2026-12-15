@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/whiitex/octotask/main/assets/logo.svg" alt="octotask logo" width="160">
+</p>
+
 # Octotask
 
 **One feature, several repositories, one command.**

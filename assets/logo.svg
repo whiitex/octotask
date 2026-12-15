@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <title>octotask</title>
+  <rect width="200" height="200" rx="46" fill="#0E4A5C"/>
+  <g transform="translate(6 6) scale(0.94)" fill="none" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M160 120 V160" stroke="#FF5F4E"/>
+    <path d="M120 144 V170 M80 144 V170 M40 144 V160" stroke="#FFFFFF"/>
+    <path fill="#FFFFFF" stroke="none" d="M28 74 a54 54 0 0 1 54 -54 H118 a54 54 0 0 1 54 54 V120 a24 24 0 0 1 -24 24 a8 8 0 0 0 -16 0 h-24 a8 8 0 0 0 -16 0 h-24 a8 8 0 0 0 -16 0 h-24Z"/>
+    <path d="M61.4 62.4 L80.6 80 L61.4 97.6 M113.8 97.6 H144.2" stroke="#0E4A5C" stroke-width="12"/>
+  </g>
+</svg>
