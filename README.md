@@ -58,25 +58,52 @@ Requires macOS or Linux and `git` 2.37 or newer.
 Repositories with log files need `rsync` on this machine, and `find` on the machine of each such repository, with `rsync` too when it lives elsewhere.
 `octok up` runs each command at a terminal with `script`, which macOS and Linux have: without it, the commands run without colors.
 
+### macOS
+
 With [Homebrew](https://brew.sh):
 
 ```sh
 brew install whiitex/tap/octok
 ```
 
+### Linux
+
+Download the binary for your CPU into `/usr/local/bin`:
+
+```sh
+curl -fsSL "https://github.com/whiitex/octotask/releases/latest/download/octok-$(uname -m)-unknown-linux-musl.tar.gz" | sudo tar -xz -C /usr/local/bin --strip-components=1 "octok-$(uname -m)-unknown-linux-musl/octok"
+```
+
+The binary is statically linked, so it runs on any distribution.
+Homebrew works on Linux too, with the macOS command.
+
+Check it with `octok --version`.
+
+### With a coding agent
+
+Paste this into Claude Code, Codex or another coding agent, and it installs `octok` and its skill for you:
+
+```text
+Install octotask, the `octok` command, on this machine, then set it up for yourself:
+1. Check that `git --version` is 2.37 or newer.
+2. On macOS run `brew install whiitex/tap/octok`.
+   Without Homebrew, or on Linux, download `octok-<cpu>-apple-darwin.tar.gz` or `octok-<cpu>-unknown-linux-musl.tar.gz` from https://github.com/whiitex/octotask/releases/latest, with <cpu> `aarch64` or `x86_64`, and move the `octok` binary inside it into a folder of my PATH.
+   Ask me before you use sudo.
+3. Check that `octok --version` works in a new shell.
+4. Install the octotask skill for yourself:
+   in Claude Code run `claude plugin install octotask --marketplace whiitex/octotask`,
+   in Codex run `codex plugin marketplace add whiitex/octotask` and then `codex plugin add octotask@octotask`.
+5. Tell me what you installed and where, then run `octok help` and summarize what I can do next.
+Details: https://whiitex.github.io/octotask/getting-started/installation.html
+```
+
+### Other ways
+
 With Cargo, downloading the binary with [`cargo binstall`](https://github.com/cargo-bins/cargo-binstall) or building it with [Rust](https://rustup.rs) 1.89 or newer:
 
 ```sh
 cargo binstall octotask
 cargo install octotask --locked
-```
-
-From a release, for example on Apple silicon:
-
-```sh
-curl -fsSL https://github.com/whiitex/octotask/releases/latest/download/octok-aarch64-apple-darwin.tar.gz | tar -xz
-sudo mkdir -p /usr/local/bin
-sudo mv octok-aarch64-apple-darwin/octok /usr/local/bin/
 ```
 
 From source, with [Rust](https://rustup.rs) 1.89 or newer:
@@ -87,7 +114,7 @@ cd octotask
 make install
 ```
 
-The other platforms, the checksums, the attestations and what to do after installing are on the [Installation page](https://whiitex.github.io/octotask/getting-started/installation.html).
+The release archives, the checksums, the attestations and what to do after installing are on the [Installation page](https://whiitex.github.io/octotask/getting-started/installation.html).
 
 ## Examples
 
