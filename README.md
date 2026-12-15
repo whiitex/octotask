@@ -12,21 +12,17 @@ A feature often touches several repositories at once: a frontend, a backend, an 
 Working on it means creating the same branch in each of them, keeping them up to date and remembering where each one stands.
 `octok` groups those repositories into a **project** and gives each feature a **workspace**: one folder with a checkout of every repository, all on the same branch.
 
-```console
-$ octok project init shop
-created project `shop` (base: staging) at /Users/you/.octotask/projects/shop.yaml
-`shop` is now the default project
-$ octok repo add git@github.com:acme/shop-frontend.git --alias frontend
-added `shop-frontend (frontend)` to shop: git@github.com:acme/shop-frontend.git
-$ octok repo add git@github.com:acme/shop-backend.git --alias backend
-added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
+```sh
+octok project init shop
+octok repo add git@github.com:acme/shop-frontend.git --alias frontend
+octok repo add git@github.com:acme/shop-backend.git --alias backend
+cd "$(octok branch feat/cart)"
+octok status
+```
 
-$ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
-$ ls
-shop-backend  shop-frontend
+The new folder holds `shop-backend` and `shop-frontend`, both on `feat/cart`, and `octok status` shows it:
 
-$ octok status
+```text
 project: shop
 
 repos:
@@ -122,8 +118,11 @@ The [Quick start](https://whiitex.github.io/octotask/getting-started/quick-start
 
 ### A teammate's existing branch
 
-```console
-$ cd "$(octok checkout feat/login)"
+```sh
+cd "$(octok checkout feat/login)"
+```
+
+```text
 created workspace `feat-login` in shop
   branch from the remote: shop-backend
   new branch from the base: shop-frontend
@@ -135,29 +134,34 @@ Repositories that have the branch get it, the others start from their base, so t
 
 With a third repository, `shop-agent` with the alias `agent`, the backend on pull request #12 and the agent on the branch `fix/prompt`:
 
-```console
-$ cd "$(octok pr review --pr backend=12 --branch agent=fix/prompt)"
+```sh
+cd "$(octok pr review --pr backend=12 --branch agent=fix/prompt)"
+octok up
+octok rm pr-backend-12
+```
+
+The first command prints:
+
+```text
 shop-backend (backend): pull request #12 is the branch `feat/login`
 created workspace `pr-backend-12` in shop
   branch from the remote: shop-backend, shop-agent
   new branch from the base: shop-frontend
-$ octok up
-$ octok rm pr-backend-12
 ```
 
 See [Reviewing a pull request](https://whiitex.github.io/octotask/guides/review-pull-request.html).
 
 ### Starting everything
 
-```console
-$ octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
-$ octok project set --port backend=9005,9100-9110
-$ octok repo set backend --run 'uv run main.py' --env 'PORT={{ ports.backend }}'
-$ octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ ports.backend }}'
-$ octok repo set backend --log logs
-$ octok up
-$ octok status --services
-$ octok logs
+```sh
+octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
+octok project set --port backend=9005,9100-9110
+octok repo set backend --run 'uv run main.py' --env 'PORT={{ ports.backend }}'
+octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ ports.backend }}'
+octok repo set backend --log logs
+octok up
+octok status --services
+octok logs
 ```
 
 Every repository with a run command starts in its checkout, after its setup command the first time, and `Ctrl-C` stops them all.
@@ -173,8 +177,8 @@ See [Running](https://whiitex.github.io/octotask/commands/up.html) and [Logs](ht
 
 ### Opening the editors
 
-```console
-$ octok open cursor --branch feat/login
+```sh
+octok open cursor --branch feat/login
 ```
 
 Every repository of the workspace opens in its own window of `code`, `cursor`, `windsurf` or `codium`, and one on another machine opens through the Remote-SSH extension of the editor.
