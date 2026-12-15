@@ -7,10 +7,7 @@
   <a href="https://github.com/whiitex/octotask/releases/latest"><img src="https://img.shields.io/github/v/release/whiitex/octotask?label=release&amp;logo=github&amp;logoColor=white&amp;labelColor=0E4A5C&amp;color=FF5F4E" alt="Release"></a>
   <a href="https://crates.io/crates/octotask"><img src="https://img.shields.io/crates/v/octotask?logo=rust&amp;logoColor=white&amp;labelColor=0E4A5C&amp;color=FF5F4E" alt="crates.io"></a>
   <a href="https://github.com/whiitex/homebrew-tap"><img src="https://img.shields.io/badge/brew-whiitex%2Ftap%2Foctok-FF5F4E?logo=homebrew&amp;logoColor=white&amp;labelColor=0E4A5C" alt="Homebrew"></a>
-  <a href="https://whiitex.github.io/octotask/agents/overview.html"><img src="https://img.shields.io/badge/plugin-Claude_Code-FF5F4E?labelColor=0E4A5C" alt="Claude Code plugin"></a>
-  <a href="https://whiitex.github.io/octotask/agents/overview.html"><img src="https://img.shields.io/badge/plugin-Codex-FF5F4E?labelColor=0E4A5C" alt="Codex plugin"></a>
   <a href="https://whiitex.github.io/octotask/"><img src="https://img.shields.io/badge/docs-book-FF5F4E?logo=mdbook&amp;logoColor=white&amp;labelColor=0E4A5C" alt="Documentation"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-FF5F4E?labelColor=0E4A5C" alt="MIT license"></a>
 </p>
 
 # Octotask
