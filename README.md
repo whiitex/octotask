@@ -1,3 +1,15 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/whiitex/octotask/main/assets/logo.svg" alt="octotask logo" width="160">
+</p>
+
+<p align="center">
+  <a href="https://github.com/whiitex/octotask/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/whiitex/octotask/ci.yml?branch=main&amp;label=CI&amp;logo=githubactions&amp;logoColor=white&amp;labelColor=0E4A5C" alt="CI"></a>
+  <a href="https://github.com/whiitex/octotask/releases/latest"><img src="https://img.shields.io/github/v/release/whiitex/octotask?label=release&amp;logo=github&amp;logoColor=white&amp;labelColor=0E4A5C&amp;color=FF5F4E" alt="Release"></a>
+  <a href="https://crates.io/crates/octotask"><img src="https://img.shields.io/crates/v/octotask?logo=rust&amp;logoColor=white&amp;labelColor=0E4A5C&amp;color=FF5F4E" alt="crates.io"></a>
+  <a href="https://github.com/whiitex/homebrew-tap"><img src="https://img.shields.io/badge/brew-whiitex%2Ftap%2Foctok-FF5F4E?logo=homebrew&amp;logoColor=white&amp;labelColor=0E4A5C" alt="Homebrew"></a>
+  <a href="https://whiitex.github.io/octotask/"><img src="https://img.shields.io/badge/docs-book-FF5F4E?logo=mdbook&amp;logoColor=white&amp;labelColor=0E4A5C" alt="Documentation"></a>
+</p>
+
 # Octotask
 
 **One feature, several repositories, one command.**
@@ -8,21 +20,17 @@ A feature often touches several repositories at once: a frontend, a backend, an 
 Working on it means creating the same branch in each of them, keeping them up to date and remembering where each one stands.
 `octok` groups those repositories into a **project** and gives each feature a **workspace**: one folder with a checkout of every repository, all on the same branch.
 
-```console
-$ octok project init shop
-created project `shop` (base: staging) at /Users/you/.octotask/projects/shop.yaml
-`shop` is now the default project
-$ octok repo add git@github.com:acme/shop-frontend.git --alias frontend
-added `shop-frontend (frontend)` to shop: git@github.com:acme/shop-frontend.git
-$ octok repo add git@github.com:acme/shop-backend.git --alias backend
-added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
+```sh
+octok project init shop
+octok repo add git@github.com:acme/shop-frontend.git --alias frontend
+octok repo add git@github.com:acme/shop-backend.git --alias backend
+cd "$(octok branch feat/cart)"
+octok status
+```
 
-$ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
-$ ls
-shop-backend  shop-frontend
+The new folder holds `shop-backend` and `shop-frontend`, both on `feat/cart`, and `octok status` shows it:
 
-$ octok status
+```text
 project: shop
 
 repos:
@@ -54,25 +62,52 @@ Requires macOS or Linux and `git` 2.37 or newer.
 Repositories with log files need `rsync` on this machine, and `find` on the machine of each such repository, with `rsync` too when it lives elsewhere.
 `octok up` runs each command at a terminal with `script`, which macOS and Linux have: without it, the commands run without colors.
 
+### macOS
+
 With [Homebrew](https://brew.sh):
 
 ```sh
 brew install whiitex/tap/octok
 ```
 
+### Linux
+
+Download the binary for your CPU into `/usr/local/bin`:
+
+```sh
+curl -fsSL "https://github.com/whiitex/octotask/releases/latest/download/octok-$(uname -m)-unknown-linux-musl.tar.gz" | sudo tar -xz -C /usr/local/bin --strip-components=1 "octok-$(uname -m)-unknown-linux-musl/octok"
+```
+
+The binary is statically linked, so it runs on any distribution.
+Homebrew works on Linux too, with the macOS command.
+
+Check it with `octok --version`.
+
+### With a coding agent
+
+Paste this into Claude Code, Codex or another coding agent, and it installs `octok` and its skill for you:
+
+```text
+Install octotask, the `octok` command, on this machine, then set it up for yourself:
+1. Check that `git --version` is 2.37 or newer.
+2. On macOS run `brew install whiitex/tap/octok`.
+   Without Homebrew, or on Linux, download `octok-<cpu>-apple-darwin.tar.gz` or `octok-<cpu>-unknown-linux-musl.tar.gz` from https://github.com/whiitex/octotask/releases/latest, with <cpu> `aarch64` or `x86_64`, and move the `octok` binary inside it into a folder of my PATH.
+   Ask me before you use sudo.
+3. Check that `octok --version` works in a new shell.
+4. Install the octotask skill for yourself:
+   in Claude Code run `claude plugin install octotask --marketplace whiitex/octotask`,
+   in Codex run `codex plugin marketplace add whiitex/octotask` and then `codex plugin add octotask@octotask`.
+5. Tell me what you installed and where, then run `octok help` and summarize what I can do next.
+Details: https://whiitex.github.io/octotask/getting-started/installation.html
+```
+
+### Other ways
+
 With Cargo, downloading the binary with [`cargo binstall`](https://github.com/cargo-bins/cargo-binstall) or building it with [Rust](https://rustup.rs) 1.89 or newer:
 
 ```sh
 cargo binstall octotask
 cargo install octotask --locked
-```
-
-From a release, for example on Apple silicon:
-
-```sh
-curl -fsSL https://github.com/whiitex/octotask/releases/latest/download/octok-aarch64-apple-darwin.tar.gz | tar -xz
-sudo mkdir -p /usr/local/bin
-sudo mv octok-aarch64-apple-darwin/octok /usr/local/bin/
 ```
 
 From source, with [Rust](https://rustup.rs) 1.89 or newer:
@@ -83,7 +118,7 @@ cd octotask
 make install
 ```
 
-The other platforms, the checksums, the attestations and what to do after installing are on the [Installation page](https://whiitex.github.io/octotask/getting-started/installation.html).
+The release archives, the checksums, the attestations and what to do after installing are on the [Installation page](https://whiitex.github.io/octotask/getting-started/installation.html).
 
 ## Examples
 
@@ -91,8 +126,11 @@ The [Quick start](https://whiitex.github.io/octotask/getting-started/quick-start
 
 ### A teammate's existing branch
 
-```console
-$ cd "$(octok checkout feat/login)"
+```sh
+cd "$(octok checkout feat/login)"
+```
+
+```text
 created workspace `feat-login` in shop
   branch from the remote: shop-backend
   new branch from the base: shop-frontend
@@ -104,29 +142,34 @@ Repositories that have the branch get it, the others start from their base, so t
 
 With a third repository, `shop-agent` with the alias `agent`, the backend on pull request #12 and the agent on the branch `fix/prompt`:
 
-```console
-$ cd "$(octok pr review --pr backend=12 --branch agent=fix/prompt)"
+```sh
+cd "$(octok pr review --pr backend=12 --branch agent=fix/prompt)"
+octok up
+octok rm pr-backend-12
+```
+
+The first command prints:
+
+```text
 shop-backend (backend): pull request #12 is the branch `feat/login`
 created workspace `pr-backend-12` in shop
   branch from the remote: shop-backend, shop-agent
   new branch from the base: shop-frontend
-$ octok up
-$ octok rm pr-backend-12
 ```
 
 See [Reviewing a pull request](https://whiitex.github.io/octotask/guides/review-pull-request.html).
 
 ### Starting everything
 
-```console
-$ octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
-$ octok project set --port backend=9005,9100-9110
-$ octok repo set backend --run 'uv run main.py' --env 'PORT={{ ports.backend }}'
-$ octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ ports.backend }}'
-$ octok repo set backend --log logs
-$ octok up
-$ octok status --services
-$ octok logs
+```sh
+octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
+octok project set --port backend=9005,9100-9110
+octok repo set backend --run 'uv run main.py' --env 'PORT={{ ports.backend }}'
+octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ ports.backend }}'
+octok repo set backend --log logs
+octok up
+octok status --services
+octok logs
 ```
 
 Every repository with a run command starts in its checkout, after its setup command the first time, and `Ctrl-C` stops them all.
@@ -142,8 +185,8 @@ See [Running](https://whiitex.github.io/octotask/commands/up.html) and [Logs](ht
 
 ### Opening the editors
 
-```console
-$ octok open cursor --branch feat/login
+```sh
+octok open cursor --branch feat/login
 ```
 
 Every repository of the workspace opens in its own window of `code`, `cursor`, `windsurf` or `codium`, and one on another machine opens through the Remote-SSH extension of the editor.
