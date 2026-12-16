@@ -97,7 +97,10 @@ Install octotask, the `octok` command, on this machine, then set it up for yours
 4. Install the octotask skill for yourself:
    in Claude Code run `claude plugin install octotask --marketplace whiitex/octotask`,
    in Codex run `codex plugin marketplace add whiitex/octotask` and then `codex plugin add octotask@octotask`.
-5. Tell me what you installed and where, then run `octok help` and summarize what I can do next.
+5. In Claude Code, make my status line show the branch of the workspace and where its services run:
+   if `~/.claude/settings.json` has no `statusLine`, add `"statusLine": { "type": "command", "command": "octok statusline", "refreshInterval": 5 }`;
+   if it has one, do not replace it: ask me before you change its command to also pass its stdin to `octok statusline` and print what that prints.
+6. Tell me what you installed and where, then run `octok help` and summarize what I can do next.
 Details: https://whiitex.github.io/octotask/getting-started/installation.html
 ```
 
