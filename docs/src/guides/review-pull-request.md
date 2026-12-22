@@ -39,7 +39,7 @@ added `shop-agent (agent)` to shop: git@github.com:acme/shop-agent.git
 
 ```console
 $ cd "$(octok checkout feat/login)"
-created workspace `feat-login` in shop
+created workspace `feat/login` in shop
   branch from the remote: shop-frontend, shop-backend
   new branch from the base: shop-agent
 $ ls
@@ -70,7 +70,7 @@ shop-backend (backend): pull request #12 is the branch `feat/login`
 error: branch `feat/login` of `shop-backend` is already checked out in /Users/you/.octotask/workspaces/shop/feat-login/shop-backend
 a branch lives in one workspace at a time: use that workspace, or remove it first
 $ octok rm feat/login
-removed workspace `feat-login` from shop
+removed workspace `feat/login` from shop
 ```
 
 ```console

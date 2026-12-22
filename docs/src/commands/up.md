@@ -104,7 +104,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 
 ## Example: set the commands
 
-The backend runs on port 9005, and on 9006 in the workspace `feat-cart`:
+The backend runs on port 9005, and on 9006 in the workspace of `feat/cart`:
 
 ```console
 $ octok project init shop
@@ -119,10 +119,10 @@ updated `shop-frontend (frontend)` in shop
 $ octok repo set backend --run 'uv run main.py' --env PORT=9005
 updated `shop-backend (backend)` in shop
 $ octok branch feat/cart
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 /Users/you/.octotask/workspaces/shop/feat-cart
 $ octok repo set backend --env PORT=9006 --branch feat/cart
-updated `shop-backend` in workspace `feat-cart` of shop
+updated `shop-backend` in workspace `feat/cart` of shop
 $ grep -B3 -A5 '^workspaces' "$OCTOTASK_HOME/projects/shop.yaml"
     run: uv run main.py
     env:
@@ -274,19 +274,19 @@ error: repo `nothing` is not registered
 $ octok repo set backend --no-run
 updated `shop-backend (backend)` in shop
 $ octok repo set backend --no-run --branch feat/cart
-updated `shop-backend` in workspace `feat-cart` of shop
+updated `shop-backend` in workspace `feat/cart` of shop
 $ octok up backend
 error: repo `shop-backend` has no `run` command: set one with `octok repo set shop-backend --run <command>`
 $ octok repo set frontend --no-build
 updated `shop-frontend (frontend)` in shop
 $ octok up --build
-error: no repo to start in workspace `feat-cart` has a `build` command for `--build`: set one with `octok repo set <repo> --build <command>`
+error: no repo to start in workspace `feat/cart` has a `build` command for `--build`: set one with `octok repo set <repo> --build <command>`
 $ octok repo set frontend --no-run
 updated `shop-frontend (frontend)` in shop
 $ octok up
-error: no repo of workspace `feat-cart` has a `run` command: set one with `octok repo set <repo> --run <command>`
+error: no repo of workspace `feat/cart` has a `run` command: set one with `octok repo set <repo> --run <command>`
 $ octok up --branch feat/nope
-error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch
+error: no workspace for `feat/nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch
 $ cd /
 $ octok up
 error: not inside a workspace: pass its branch, as in `octok up --branch <branch>`

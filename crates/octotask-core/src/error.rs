@@ -321,6 +321,7 @@ impl Error {
 
     /// The code of the error and the data it carries, by name. Both are an interface: a
     /// released code or name keeps its meaning, whatever the variant is called later.
+    /// A variant holds the branch of a workspace, for the message: a program gets its name.
     fn code_and_details(&self) -> (&'static str, Value) {
         match self {
             Self::InvalidName {
@@ -405,7 +406,7 @@ impl Error {
             Self::NoRepos(project) => ("no_repos", json!({"project": project})),
             Self::RepoInUse { repo, workspaces } => (
                 "repo_in_use",
-                json!({"repo": repo, "workspaces": workspaces}),
+                json!({"repo": repo, "workspaces": workspace_names(workspaces)}),
             ),
             Self::BaseNotFound { repo, base } => {
                 ("base_not_found", json!({"repo": repo, "base": base}))
@@ -430,14 +431,14 @@ impl Error {
             }
             Self::WorkspaceHasWork { name, reasons } => (
                 "workspace_has_work",
-                json!({"workspace": name, "reasons": reasons}),
+                json!({"workspace": workspace_name(name), "reasons": reasons}),
             ),
             Self::ProjectInUse {
                 project,
                 workspaces,
             } => (
                 "project_in_use",
-                json!({"project": project, "workspaces": workspaces}),
+                json!({"project": project, "workspaces": workspace_names(workspaces)}),
             ),
             Self::WorkspaceOfAnotherBranch { name, branch } => (
                 "workspace_of_another_branch",
@@ -445,36 +446,41 @@ impl Error {
             ),
             Self::ReviewsOtherBranches { name, reviewed } => (
                 "reviews_other_branches",
-                json!({"workspace": name, "reviewed": reviewed}),
+                json!({"workspace": workspace_name(name), "reviewed": reviewed}),
             ),
-            Self::WorkspaceExists { name, path } => {
-                ("workspace_exists", json!({"workspace": name, "path": path}))
-            }
-            // Some callers have the branch and some the name: the name is what a program gets.
+            Self::WorkspaceExists { name, path } => (
+                "workspace_exists",
+                json!({"workspace": workspace_name(name), "path": path}),
+            ),
             Self::WorkspaceNotFound(branch) => (
                 "workspace_not_found",
                 json!({"workspace": workspace_name(branch)}),
             ),
             Self::NotInWorkspace(usage) => ("not_in_workspace", json!({"usage": usage})),
-            Self::NothingToRun(workspace) => ("nothing_to_run", json!({"workspace": workspace})),
+            Self::NothingToRun(workspace) => (
+                "nothing_to_run",
+                json!({"workspace": workspace_name(workspace)}),
+            ),
             Self::NoRunCommand(repo) => ("no_run_command", json!({"repo": repo})),
             Self::NothingToForce { workspace, step } => (
                 "nothing_to_force",
-                json!({"workspace": workspace, "step": step}),
+                json!({"workspace": workspace_name(workspace), "step": step}),
             ),
-            Self::NoWorktree { repo, workspace } => {
-                ("no_worktree", json!({"repo": repo, "workspace": workspace}))
-            }
-            Self::NoRuns { workspace, repo } => {
-                ("no_runs", json!({"workspace": workspace, "repo": repo}))
-            }
+            Self::NoWorktree { repo, workspace } => (
+                "no_worktree",
+                json!({"repo": repo, "workspace": workspace_name(workspace)}),
+            ),
+            Self::NoRuns { workspace, repo } => (
+                "no_runs",
+                json!({"workspace": workspace_name(workspace), "repo": repo}),
+            ),
             Self::RunNotFound {
                 workspace,
                 run,
                 repo,
             } => (
                 "run_not_found",
-                json!({"workspace": workspace, "run": run, "repo": repo}),
+                json!({"workspace": workspace_name(workspace), "run": run, "repo": repo}),
             ),
             Self::StaleDevChanges { repo, files } => {
                 ("stale_dev_changes", json!({"repo": repo, "files": files}))
@@ -521,6 +527,13 @@ impl Serialize for Error {
         }
         map.end()
     }
+}
+
+fn workspace_names(branches: &[String]) -> Vec<String> {
+    branches
+        .iter()
+        .map(|branch| workspace_name(branch))
+        .collect()
 }
 
 fn indented(lines: &[String]) -> String {

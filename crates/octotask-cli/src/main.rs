@@ -20,11 +20,11 @@ use octotask_core::{
     Panes, Placement, Project, PullRequest, Registry, RepoChanges, Result, Running,
     SessionWorkspace, Ssh, Stopper, Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch,
     checkout_workspace, create_workspace, dev_changes, fetch_repos, find_run, live_runs,
-    live_runs_of, locate_workspace, open_panes, open_workspace, pull_workspace, register_repo,
-    remember_session, remove_project, remove_workspace, remove_workspace_and_logs,
-    resolve_location, review_workspace, save_dev_changes, session_workspace, set_project_location,
-    start_workspace, status, unregister_repo, update_repo, update_workspace_repo, validate_branch,
-    workspace_name, workspace_path,
+    live_runs_of, open_panes, open_workspace, pull_workspace, register_repo, remember_session,
+    remove_project, remove_workspace, remove_workspace_and_logs, resolve_location,
+    review_workspace, save_dev_changes, session_workspace, set_project_location, start_workspace,
+    status, unregister_repo, update_repo, update_workspace_repo, validate_branch, workspace_name,
+    workspace_path,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -699,7 +699,7 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             let name = remove(&registry, &project_name, &branch, force)?;
             let document = json!({"project": project_name, "removed": name});
             out.result(&document, |_| {
-                println!("removed workspace `{name}` from {project_name}");
+                println!("removed workspace `{branch}` from {project_name}");
             });
         }
         Command::Pr(PrCommand::Review(args)) => review(&registry, &resolve_project()?, &args, out)?,
@@ -712,11 +712,11 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             branch,
         }) => {
             let usage = "octok dev save --branch <branch>";
-            let (project_name, workspace) =
+            let (project_name, branch) =
                 target_workspace(&registry, explicit_project, branch.as_deref(), usage)?;
             let project = registry.load_project(&project_name)?;
             let (repos, files) = (as_strs(&repos), as_strs(&files));
-            let saved = save_dev_changes(registry.home(), &project, &workspace, &repos, &files)?;
+            let saved = save_dev_changes(registry.home(), &project, &branch, &repos, &files)?;
             print_dev_changes(out, &project, &saved, false);
         }
         Command::Dev(DevCommand::Show { repos }) => {
@@ -888,7 +888,7 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
                 let project = registry.load_project(project_name)?;
                 let document = RepoDocument::new(&project, Some(&workspace), &key);
                 out.result(&document, |_| {
-                    println!("updated `{key}` in workspace `{workspace}` of {project_name}");
+                    println!("updated `{key}` in workspace `{branch}` of {project_name}");
                 });
                 return Ok(());
             }
@@ -1097,9 +1097,8 @@ fn open(
         &placement,
         request.allow_stale_dev,
     )?;
-    let name = workspace_name(request.branch);
     remember_claude_session(registry.home(), project_name, request.branch);
-    print_workspace(out, project_name, &name, &workspace);
+    print_workspace(out, project_name, request.branch, &workspace);
     Ok(())
 }
 
@@ -1198,7 +1197,7 @@ fn review(registry: &Registry, project_name: &str, args: &ReviewArgs, out: Outpu
         args.allow_stale_dev,
     )?;
     remember_claude_session(registry.home(), project_name, &branch);
-    print_workspace(out, project_name, &workspace_name(&branch), &workspace);
+    print_workspace(out, project_name, &branch, &workspace);
     Ok(())
 }
 
@@ -1334,13 +1333,13 @@ fn pull(
     branch: Option<&str>,
     out: Output,
 ) -> Result<ExitCode> {
-    let (project_name, workspace) =
+    let (project_name, branch) =
         target_workspace(registry, explicit_project, branch, "octok pull <branch>")?;
     let project = registry.load_project(&project_name)?;
     let report = Report {
         project: &project.name,
-        workspace: Some(&workspace),
-        repos: pull_workspace(registry.home(), &project, &workspace)?,
+        workspace: Some(&workspace_name(&branch)),
+        repos: pull_workspace(registry.home(), &project, &branch)?,
     };
     out.result(&report, |report| print_pull_report(&project, &report.repos));
     Ok(report_exit_code(&report.repos))
@@ -1360,20 +1359,10 @@ fn up(
     out: Output,
 ) -> Result<ExitCode> {
     let usage = "octok up --branch <branch>";
-    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let (project_name, branch) = target_workspace(registry, explicit_project, branch, usage)?;
     let project = registry.load_project(&project_name)?;
-    let running = start_workspace(
-        registry.home(),
-        &project,
-        &workspace,
-        &as_strs(repos),
-        force,
-    )?;
+    let running = start_workspace(registry.home(), &project, &branch, &as_strs(repos), force)?;
     let interrupted = stop_on_signal(running.stopper());
-    let branch = match branch {
-        Some(branch) => branch.to_string(),
-        None => branch_of_current_dir(registry.home()).unwrap_or_else(|| workspace.clone()),
-    };
     remember_claude_session(registry.home(), &project_name, &branch);
     let labels = running.labels();
     // First, so the lines below are printed at the width the panes leave: WezTerm loses text
@@ -1386,7 +1375,7 @@ fn up(
     let started = json!({
         "event": "started",
         "project": project_name,
-        "workspace": workspace,
+        "workspace": workspace_name(&branch),
         "repos": running.started().collect::<Vec<_>>(),
         "ports": running.ports(),
         "logs": running.logs(),
@@ -1455,10 +1444,10 @@ fn logs(
     out: Output,
 ) -> Result<()> {
     let usage = "octok logs --branch <branch>";
-    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let (project_name, branch) = target_workspace(registry, explicit_project, branch, usage)?;
     let project = registry.load_project(&project_name)?;
     let key = repo.map(|repo| project.resolve_repo(repo)).transpose()?;
-    let run = find_run(registry.home(), &project, &workspace, run, key)?;
+    let run = find_run(registry.home(), &project, &branch, run, key)?;
     print_run(out, &run, key)
 }
 
@@ -1471,18 +1460,12 @@ fn open_editor(
     out: Output,
 ) -> Result<ExitCode> {
     let usage = "octok open <editor> --branch <branch>";
-    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let (project_name, branch) = target_workspace(registry, explicit_project, branch, usage)?;
     let project = registry.load_project(&project_name)?;
-    let repos = open_workspace(
-        registry.home(),
-        &project,
-        &workspace,
-        editor,
-        &as_strs(repos),
-    )?;
+    let repos = open_workspace(registry.home(), &project, &branch, editor, &as_strs(repos))?;
     let report = Report {
         project: &project.name,
-        workspace: Some(&workspace),
+        workspace: Some(&workspace_name(&branch)),
         repos,
     };
     out.result(&report, |report| print_open_report(&project, &report.repos));
@@ -1545,30 +1528,22 @@ fn stop_on_signal(stopper: Stopper) -> Arc<AtomicBool> {
     interrupted
 }
 
-/// Project and workspace a command acts on: the ones of `branch`, else the ones that
-/// contain the current directory. `usage` shows how to pass the branch.
+/// Project and branch of the workspace a command acts on: `branch`, else the one of the
+/// workspace that contains the current directory. `usage` shows how to pass the branch.
 fn target_workspace(
     registry: &Registry,
     explicit_project: Option<&str>,
     branch: Option<&str>,
     usage: &'static str,
 ) -> Result<(String, String)> {
-    match branch {
-        Some(branch) => Ok((
-            registry.resolve_project(explicit_project)?,
-            workspace_name(branch),
-        )),
-        None => std::env::current_dir()
-            .ok()
-            .and_then(|dir| locate_workspace(registry.home(), &dir))
-            .ok_or(Error::NotInWorkspace(usage)),
+    if let Some(branch) = branch {
+        let project_name = registry.resolve_project(explicit_project)?;
+        return Ok((project_name, branch.to_string()));
     }
-}
-
-fn branch_of_current_dir(home: &Home) -> Option<String> {
-    let dir = std::env::current_dir().ok()?;
-    let workspace = session_workspace(home, None, Some(&dir)).ok()??;
-    Some(workspace.branch)
+    let dir = std::env::current_dir().ok();
+    let workspace = session_workspace(registry.home(), None, dir.as_deref())?
+        .ok_or(Error::NotInWorkspace(usage))?;
+    Ok((workspace.project, workspace.branch))
 }
 
 /// Saves the workspace for `octok statusline` when Claude Code runs this command.

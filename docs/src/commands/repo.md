@@ -73,7 +73,7 @@ A `<repo>` is a key or an alias.
   Adding a log path twice keeps it once, and removing one that is not there is not an error.
 - **Inputs and checks:** `--setup-inputs` and `--build-inputs` replace the whole list, and an input path follows the rules of a log path, without a `,`.
   Inputs or a check need their command, so `--no-setup` and `--no-build` remove them too.
-  It prints ``updated `<repo>` in <project>`` with the new alias, or ``updated `<repo>` in workspace `<workspace>` of <project>`` with `--branch`.
+  It prints ``updated `<repo>` in <project>`` with the new alias, or ``updated `<repo>` in workspace `<branch>` of <project>`` with `--branch`.
   A change of base, URL or location fetches the clone first, and if that fails nothing changes.
 - **Moving** deletes the clone on the old machine, with its saved [dev changes](dev.md), and clones it again on the new one.
 - **`set --location` and `rm`** are refused while a workspace has a checkout, whose commits live in the clone; `rm` names the workspaces.
@@ -210,16 +210,16 @@ config:
 
 ## Example: unregister a repository
 
-`feat-cart` has a checkout of `shop-backend`:
+The workspace of `feat/cart` has a checkout of `shop-backend`:
 
 ```console
 $ octok branch feat/cart
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 /Users/you/.octotask/workspaces/shop/feat-cart
 $ octok repo rm backend
-error: repo `shop-backend` is used by workspaces: feat-cart
+error: repo `shop-backend` is used by workspaces: feat/cart
 $ octok rm feat/cart
-removed workspace `feat-cart` from shop
+removed workspace `feat/cart` from shop
 $ octok repo rm backend
 removed `shop-backend` from shop
 ```

@@ -202,10 +202,10 @@ removed port `frontend` from shop
 
 ```console
 $ octok branch feat/cart
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 /Users/you/.octotask/workspaces/shop/feat-cart
 $ octok project rm shop
-error: project `shop` still has workspaces: feat-cart
+error: project `shop` still has workspaces: feat/cart
 remove them first with `octok rm <branch>`
 ```
 

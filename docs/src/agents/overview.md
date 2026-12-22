@@ -116,7 +116,7 @@ $ octok repo add git@github.com:acme/shop-backend.git --alias backend --json
 $ octok branch feat/cart --json 2>/dev/null
 {"schema":1,"project":"shop","workspace":"feat-cart","path":"/Users/you/.octotask/workspaces/shop/feat-cart","repos":[{"key":"shop-frontend","path":"/Users/you/.octotask/workspaces/shop/feat-cart/shop-frontend","outcome":"created"},{"key":"shop-backend","path":"/Users/you/.octotask/workspaces/shop/feat-cart/shop-backend","outcome":"created"}]}
 $ octok branch feat/cart --json || echo "exit $?"
-{"schema":1,"error":{"code":"workspace_exists","message":"workspace `feat-cart` already exists at /Users/you/.octotask/workspaces/shop/feat-cart","workspace":"feat-cart","path":"/Users/you/.octotask/workspaces/shop/feat-cart"}}
+{"schema":1,"error":{"code":"workspace_exists","message":"workspace `feat/cart` already exists at /Users/you/.octotask/workspaces/shop/feat-cart","workspace":"feat-cart","path":"/Users/you/.octotask/workspaces/shop/feat-cart"}}
 exit 5
 $ octok rm feat/nope --json || echo "exit $?"
 {"schema":1,"error":{"code":"workspace_not_found","message":"no workspace for `feat/nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch","workspace":"feat-nope"}}

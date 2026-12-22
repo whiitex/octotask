@@ -1,7 +1,7 @@
 use super::cache::Cache;
 use super::repos::dev_store;
 use super::session::forget_sessions;
-use super::workspace::workspace_names;
+use super::workspace::{shown_branches, workspace_names};
 use crate::adapters::Files;
 use crate::{Error, Home, Location, Registry, Result};
 
@@ -71,9 +71,14 @@ fn refuse_if_it_has_workspaces(
     if workspaces.is_empty() {
         Ok(())
     } else {
+        // A project file that cannot be read says nothing of its checkouts: only the names are known.
+        let branches = match registry.load_project(name) {
+            Ok(project) => shown_branches(registry.home(), &project, &workspaces),
+            Err(_) => workspaces,
+        };
         Err(Error::ProjectInUse {
             project: name.to_string(),
-            workspaces,
+            workspaces: branches,
         })
     }
 }

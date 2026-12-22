@@ -16,6 +16,7 @@ use super::{
     files_path, is_live, list_runs, plain_text, terminal_path,
 };
 use crate::utils::{create_parent, lock_exclusive, write_atomic_in_existing_dir};
+use crate::workspaces::workspace::workspace_name;
 use crate::{Error, Home, Result};
 
 /// Runs kept per workspace, the new one included.
@@ -48,11 +49,11 @@ impl RunLog {
     pub(crate) fn create(
         home: &Home,
         project: &str,
-        workspace: &str,
+        branch: &str,
         repos: &[RepoStart],
         ports: &IndexMap<String, u16>,
     ) -> Result<Self> {
-        let runs_dir = home.workspace_logs_dir(project, workspace);
+        let runs_dir = home.workspace_logs_dir(project, &workspace_name(branch));
         let runs = list_runs(&runs_dir)?;
         prune_old_runs(&runs);
         let started = ZonedDateTime::now();
@@ -63,7 +64,7 @@ impl RunLog {
             .map(|repo| LogFile::create(terminal_path(&dir, repo.key)))
             .collect::<Result<_>>()?;
         let timeline = LogFile::create(dir.join(TIMELINE_FILE))?;
-        let mut summary = RunSummary::new(&id, project, workspace, &started, repos);
+        let mut summary = RunSummary::new(&id, project, branch, &started, repos);
         summary.ports = ports.clone();
         let log = Self {
             labels: labels(&summary.repos),
@@ -164,14 +165,15 @@ impl RunSummary {
     fn new(
         id: &str,
         project: &str,
-        workspace: &str,
+        branch: &str,
         started: &ZonedDateTime,
         repos: &[RepoStart],
     ) -> Self {
         Self {
             run: id.to_string(),
             project: project.to_string(),
-            workspace: workspace.to_string(),
+            workspace: workspace_name(branch),
+            branch: Some(branch.to_string()),
             started: rfc3339(started),
             stopped: None,
             ended: None,

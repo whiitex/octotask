@@ -1261,7 +1261,7 @@ fn remove_workspace_refuses_to_lose_uncommitted_or_unpushed_work() {
     let err = remove_workspace(&fx.registry(), PROJECT, "feat/login", false).unwrap_err();
 
     assert!(
-        matches!(&err, Error::WorkspaceHasWork { name, reasons } if name == "feat-login"
+        matches!(&err, Error::WorkspaceHasWork { name, reasons } if name == "feat/login"
         && reasons == &[
             "frontend: uncommitted changes",
             "backend: 2 unpushed commits on `feat/login`",

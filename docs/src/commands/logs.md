@@ -82,7 +82,7 @@ updated `shop-frontend (frontend)` in shop
 $ octok repo set backend --run 'echo listening; exit 2'
 updated `shop-backend (backend)` in shop
 $ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 $ octok up backend
 logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
 backend | $ echo listening; exit 2
@@ -154,7 +154,7 @@ $ octok up backend --json
 {"schema":1,"event":"output","repo":"shop-backend","line":"listening"}
 {"schema":1,"event":"exited","repo":"shop-backend","code":2,"signal":null,"outcome":"failed"}
 $ octok logs --json
-{"schema":1,"run":"[..]","project":"shop","workspace":"feat-cart","started":"[..]","stopped":null,"ended":"[..]","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","port":null,"head":"de0859773f10821a8ae2ee138dc2bd158b53fd46","logs":[],"ended":"[..]","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/[..]/repos/shop-backend/terminal.log","files":null}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
+{"schema":1,"run":"[..]","project":"shop","workspace":"feat-cart","branch":"feat/cart","started":"[..]","stopped":null,"ended":"[..]","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","port":null,"head":"de0859773f10821a8ae2ee138dc2bd158b53fd46","logs":[],"ended":"[..]","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/[..]/repos/shop-backend/terminal.log","files":null}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-cart/[..]"}
 ```
 
 ## Example: copy the log files
@@ -182,21 +182,21 @@ Each `error` here exits with 3, the last one with 2:
 
 ```console
 $ octok logs --run nope
-error: workspace `feat-cart` has no run `nope`
+error: workspace `feat/cart` has no run `nope`
 $ octok logs --branch feat/nope
-error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch
+error: no workspace for `feat/nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch
 $ octok branch feat/new
-created workspace `feat-new` in shop
+created workspace `feat/new` in shop
 /Users/you/.octotask/workspaces/shop/feat-new
 $ octok logs --branch feat/new
-error: workspace `feat-new` has no run: start one with `octok up`
+error: workspace `feat/new` has no run: start one with `octok up`
 $ octok up frontend --branch feat/new
 logs: /Users/you/.octotask/logs/shop/feat-new/[..]
 frontend | $ echo built
 frontend | built
 frontend | ended (exit status: 0)
 $ octok logs backend --branch feat/new
-error: workspace `feat-new` has no run of repo `shop-backend`: start one with `octok up`
+error: workspace `feat/new` has no run of repo `shop-backend`: start one with `octok up`
 $ cd /
 $ octok logs
 error: not inside a workspace: pass its branch, as in `octok logs --branch <branch>`
@@ -208,12 +208,12 @@ error: not inside a workspace: pass its branch, as in `octok logs --branch <bran
 
 ```console
 $ octok rm feat/new
-removed workspace `feat-new` from shop
+removed workspace `feat/new` from shop
 $ ls "$OCTOTASK_HOME/logs/shop"
 feat-cart
 feat-new
 $ octok rm --logs feat/new
-removed workspace `feat-new` from shop
+removed workspace `feat/new` from shop
 $ ls "$OCTOTASK_HOME/logs/shop"
 feat-cart
 ```

@@ -75,12 +75,12 @@ $ octok repo add git@github.com:acme/shop-frontend.git --alias frontend
 added `shop-frontend (frontend)` to shop: git@github.com:acme/shop-frontend.git
 $ export CLAUDE_CODE_SESSION_ID=demo
 $ octok branch feat/cart
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 /Users/you/.octotask/workspaces/shop/feat-cart
 $ echo '{"session_id":"demo"}' | octok statusline --json
 {"schema":1,"project":"shop","branch":"feat/cart","runs":[]}
 $ octok rm feat/cart
-removed workspace `feat-cart` from shop
+removed workspace `feat/cart` from shop
 $ echo '{"session_id":"demo"}' | octok statusline --json
 {"schema":1,"project":null,"branch":null,"runs":[]}
 ```

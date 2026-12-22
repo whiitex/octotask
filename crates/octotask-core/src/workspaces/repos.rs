@@ -3,7 +3,7 @@ use serde::ser::{SerializeMap, Serializer};
 
 use super::cache::Cache;
 use super::dev::Store;
-use super::workspace::{workspace_name, workspaces_with_repo};
+use super::workspace::{shown_branches, workspace_name, workspaces_with_repo};
 use crate::config::{canonical_path, validate_branch};
 use crate::{Error, Home, Location, OriginBranches, Project, Registry, Result};
 
@@ -280,7 +280,7 @@ fn refuse_if_in_use(home: &Home, project: &Project, key: &str) -> Result<()> {
     } else {
         Err(Error::RepoInUse {
             repo: key.to_string(),
-            workspaces,
+            workspaces: shown_branches(home, project, &workspaces),
         })
     }
 }
