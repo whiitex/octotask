@@ -557,6 +557,9 @@ fn blank_commands_are_rejected_and_change_nothing() {
     for command in ["", "  \n"] {
         let errors = [
             project.set_repo_setup("backend", Some(command)),
+            project.set_repo_setup_check("backend", Some(command)),
+            project.set_repo_build("backend", Some(command)),
+            project.set_repo_build_check("backend", Some(command)),
             project.set_repo_run("backend", Some(command)),
             project.set_workspace_run("feat-login", "backend", Some(command)),
         ];
@@ -573,6 +576,11 @@ fn commands_of_an_unknown_repo_are_refused() {
 
     let errors = [
         project.set_repo_setup("nope", Some("uv sync")),
+        project.set_repo_setup_inputs("nope", Some(&["."])),
+        project.set_repo_setup_check("nope", Some("true")),
+        project.set_repo_build("nope", Some("npm run build")),
+        project.set_repo_build_inputs("nope", Some(&["."])),
+        project.set_repo_build_check("nope", Some("true")),
         project.set_repo_run("nope", Some("uv run main.py")),
         project.set_workspace_run("feat-login", "nope", Some("uv run main.py")),
     ];
@@ -1001,6 +1009,239 @@ fn a_repo_without_logs_saves_no_logs_key() {
 
     let yaml = serde_saphyr::to_string(&project).unwrap();
     assert!(!yaml.contains("logs"), "{yaml}");
+}
+
+fn input_refusal(result: octotask_core::Result<()>) -> (String, &'static str) {
+    match result {
+        Err(Error::InvalidInputPath { path, reason, .. }) => (path, reason),
+        other => panic!("expected InvalidInputPath, got {other:?}"),
+    }
+}
+
+fn project_with_setup_and_build() -> Project {
+    let mut project = project_with_backend();
+    project.set_repo_setup("backend", Some("npm ci")).unwrap();
+    project
+        .set_repo_build("backend", Some("npm run build"))
+        .unwrap();
+    project
+}
+
+#[test]
+fn inputs_and_checks_of_setup_and_build_can_be_set_and_cleared() {
+    let mut project = project_with_setup_and_build();
+
+    project
+        .set_repo_setup_inputs("backend", Some(&["package-lock.json"]))
+        .unwrap();
+    project
+        .set_repo_setup_check("backend", Some("test -d node_modules"))
+        .unwrap();
+    project
+        .set_repo_build_inputs("backend", Some(&[".", ".env"]))
+        .unwrap();
+    project
+        .set_repo_build_check("backend", Some("test -f .next/BUILD_ID"))
+        .unwrap();
+    let repo = &project.repos["backend"];
+    assert_eq!(repo.build.as_deref(), Some("npm run build"));
+    assert_eq!(repo.setup_inputs, ["package-lock.json"]);
+    assert_eq!(repo.setup_check.as_deref(), Some("test -d node_modules"));
+    assert_eq!(repo.build_inputs, [".", ".env"]);
+    assert_eq!(repo.build_check.as_deref(), Some("test -f .next/BUILD_ID"));
+
+    project.set_repo_setup_inputs("backend", None).unwrap();
+    project.set_repo_setup_check("backend", None).unwrap();
+    project.set_repo_build_inputs("backend", None).unwrap();
+    project.set_repo_build_check("backend", None).unwrap();
+    assert_eq!(project, project_with_setup_and_build());
+}
+
+#[test]
+fn new_inputs_replace_the_old_ones_canonical_and_each_once() {
+    let mut project = project_with_setup_and_build();
+    project
+        .set_repo_build_inputs("backend", Some(&["src"]))
+        .unwrap();
+
+    project
+        .set_repo_build_inputs("backend", Some(&["app/", "./", "app", "package.json"]))
+        .unwrap();
+
+    assert_eq!(
+        project.repos["backend"].build_inputs,
+        ["app", ".", "package.json"]
+    );
+}
+
+#[test]
+fn removing_a_command_removes_its_inputs_and_its_check() {
+    let mut project = project_with_setup_and_build();
+    project
+        .set_repo_setup_inputs("backend", Some(&["."]))
+        .unwrap();
+    project
+        .set_repo_setup_check("backend", Some("true"))
+        .unwrap();
+    project
+        .set_repo_build_inputs("backend", Some(&["."]))
+        .unwrap();
+    project
+        .set_repo_build_check("backend", Some("true"))
+        .unwrap();
+
+    project.set_repo_setup("backend", None).unwrap();
+    project.set_repo_build("backend", None).unwrap();
+
+    assert_eq!(project, project_with_backend());
+}
+
+#[test]
+fn inputs_and_checks_without_their_command_are_refused() {
+    let mut project = project_with_backend();
+    let before = project.clone();
+
+    let refusals = [
+        (
+            project.set_repo_setup_inputs("backend", Some(&["."])),
+            "setup_inputs",
+            "setup",
+        ),
+        (
+            project.set_repo_setup_check("backend", Some("true")),
+            "setup_check",
+            "setup",
+        ),
+        (
+            project.set_repo_build_inputs("backend", Some(&["."])),
+            "build_inputs",
+            "build",
+        ),
+        (
+            project.set_repo_build_check("backend", Some("true")),
+            "build_check",
+            "build",
+        ),
+    ];
+
+    for (result, expected_setting, expected_command) in refusals {
+        let err = result.unwrap_err();
+        assert!(
+            matches!(&err, Error::MissingCommand { repo, setting, command }
+                if repo == "backend" && *setting == expected_setting && *command == expected_command),
+            "{err:?}"
+        );
+    }
+    project.set_repo_setup_inputs("backend", None).unwrap();
+    project.set_repo_build_check("backend", None).unwrap();
+    assert_eq!(project, before);
+}
+
+#[test]
+fn an_unusable_input_path_is_refused() {
+    let mut project = project_with_setup_and_build();
+    let before = project.clone();
+
+    for (path, reason) in [
+        ("", "must not be empty"),
+        ("/etc", "must be relative to the checkout"),
+        ("../shared", "must not contain `..`"),
+        ("src\nother", "must be on one line"),
+        ("a,b", "must not contain `,`"),
+    ] {
+        assert_eq!(
+            input_refusal(project.set_repo_build_inputs("backend", Some(&["src", path]))),
+            (path.to_string(), reason),
+            "{path:?}"
+        );
+        assert_eq!(
+            input_refusal(project.set_repo_setup_inputs("backend", Some(&[path]))),
+            (path.to_string(), reason),
+            "{path:?}"
+        );
+    }
+    assert_eq!(project, before);
+}
+
+#[test]
+fn a_project_file_with_inputs_or_a_check_without_their_command_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let registry = Registry::new(Home::new(dir.path().to_path_buf()));
+    registry.init_project("deeptree", "main").unwrap();
+    let file = registry.home().project_file("deeptree");
+    for (settings, expected) in [
+        ("setup_inputs:\n    - .\n", "setup_inputs"),
+        ("setup_check: 'true'\n", "setup_check"),
+        ("build_inputs:\n    - .\n", "build_inputs"),
+        ("build_check: 'true'\n", "build_check"),
+    ] {
+        fs::write(
+            &file,
+            format!("version: 1\nname: deeptree\nbase: main\nrepos:\n  backend:\n    url: git@github.com:org/backend.git\n    {settings}"),
+        )
+        .unwrap();
+
+        let err = registry.load_project("deeptree").unwrap_err();
+
+        assert!(
+            matches!(&err, Error::MissingCommand { repo, setting, .. }
+                if repo == "backend" && *setting == expected),
+            "{err:?}"
+        );
+    }
+}
+
+#[test]
+fn a_project_file_with_an_unusable_input_path_or_a_blank_check_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let registry = Registry::new(Home::new(dir.path().to_path_buf()));
+    registry.init_project("deeptree", "main").unwrap();
+    let file = registry.home().project_file("deeptree");
+    let write = |settings: &str| {
+        fs::write(
+            &file,
+            format!("version: 1\nname: deeptree\nbase: main\nrepos:\n  backend:\n    url: git@github.com:org/backend.git\n    setup: npm ci\n    {settings}"),
+        )
+        .unwrap();
+    };
+
+    for settings in [
+        "setup_inputs:\n    - /etc\n",
+        "build: npm run build\n    build_inputs:\n    - ../shared\n",
+    ] {
+        write(settings);
+        let err = registry.load_project("deeptree").unwrap_err();
+        assert!(
+            matches!(&err, Error::InvalidInputPath { repo, .. } if repo == "backend"),
+            "{err:?}"
+        );
+    }
+    for settings in [
+        "setup_check: ' '\n",
+        "build: npm run build\n    build_check: ''\n",
+        "build: ''\n",
+    ] {
+        write(settings);
+        let err = registry.load_project("deeptree").unwrap_err();
+        assert!(matches!(&err, Error::InvalidName { .. }), "{err:?}");
+    }
+}
+
+#[test]
+fn a_project_file_keeps_the_settings_of_setup_and_build_in_order() {
+    let dir = TempDir::new().unwrap();
+    let registry = Registry::new(Home::new(dir.path().to_path_buf()));
+    registry.init_project("deeptree", "main").unwrap();
+    let yaml = "version: 1\nname: deeptree\nbase: main\nrepos:\n  backend:\n    url: git@github.com:org/backend.git\n    setup: npm ci\n    setup_inputs:\n    - package-lock.json\n    setup_check: test -d node_modules\n    build: npm run build\n    build_inputs:\n    - .\n    - .env\n    build_check: test -f .next/BUILD_ID\n    run: npm run start\n";
+    fs::write(registry.home().project_file("deeptree"), yaml).unwrap();
+
+    let project = registry.load_project("deeptree").unwrap();
+
+    let repo = &project.repos["backend"];
+    assert_eq!(repo.setup_inputs, ["package-lock.json"]);
+    assert_eq!(repo.build_inputs, [".", ".env"]);
+    let saved = serde_saphyr::to_string(&project).unwrap();
+    assert!(saved.contains("    setup: npm ci\n    setup_inputs:\n    - package-lock.json\n    setup_check: test -d node_modules\n    build: npm run build\n    build_inputs:\n    - '.'\n    - .env\n    build_check: test -f .next/BUILD_ID\n    run: npm run start\n"), "{saved}");
 }
 
 #[test]

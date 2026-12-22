@@ -10,6 +10,7 @@ use octotask_core::{
     Checkout, CheckoutOutcome, Commit, DevChanges, Error, ErrorKind, FetchOutcome, NewWorkspace,
     Opened, Outcome, Placement, Project, PullOutcome, Registry, Repo, RepoResult, RepoRun, Result,
     Run, RunState, Status, UpEvent, WorkspaceRepo, WorkspaceStatus, plain_text, resolve_location,
+    workspace_name,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -283,30 +284,30 @@ pub(crate) fn print_pull_report(project: &Project, report: &[RepoResult<PullOutc
 pub(crate) fn print_workspace(
     out: Output,
     project_name: &str,
-    name: &str,
+    branch: &str,
     workspace: &NewWorkspace,
 ) {
     #[derive(Serialize)]
     struct Document<'a> {
         project: &'a str,
-        workspace: &'a str,
+        workspace: String,
         #[serde(flatten)]
         opened: &'a NewWorkspace,
     }
     let document = Document {
         project: project_name,
-        workspace: name,
+        workspace: workspace_name(branch),
         opened: workspace,
     };
     out.result(&document, |_| {
-        print_new_workspace(project_name, name, workspace);
+        print_new_workspace(project_name, branch, workspace);
         println!("{}", workspace.path.display());
     });
 }
 
 /// Says on stderr what creating or completing a workspace did. Silent when the workspace
 /// was already complete.
-fn print_new_workspace(project_name: &str, name: &str, workspace: &NewWorkspace) {
+fn print_new_workspace(project_name: &str, branch: &str, workspace: &NewWorkspace) {
     let created = workspace.repos_with(CheckoutOutcome::Created);
     let tracked = workspace.repos_with(CheckoutOutcome::Tracked);
     let restored = workspace.repos_with(CheckoutOutcome::Restored);
@@ -315,9 +316,9 @@ fn print_new_workspace(project_name: &str, name: &str, workspace: &NewWorkspace)
         return;
     }
     if kept.is_empty() && restored.is_empty() {
-        eprintln!("created workspace `{name}` in {project_name}");
+        eprintln!("created workspace `{branch}` in {project_name}");
     } else {
-        eprintln!("completed workspace `{name}` in {project_name}");
+        eprintln!("completed workspace `{branch}` in {project_name}");
     }
     if !restored.is_empty() {
         eprintln!("  branch restored from the cache: {}", restored.join(", "));
@@ -534,7 +535,7 @@ fn print_run_rows(run: &Run) {
     println!("{}", run.path.display());
 }
 
-/// Every live run: a line with its project and workspace, then a row per repo with its address.
+/// Every live run: a line with its project and branch, then a row per repo with its address.
 pub(crate) fn print_services(out: Output, runs: &[Run]) {
     let runs_documents: Vec<_> = runs.iter().map(|run| run_document(run, None)).collect();
     out.result(&json!({"runs": runs_documents}), |_| {
@@ -552,11 +553,11 @@ fn print_service_rows(run: &Run) {
     let mut other_ports = summary.ports.clone();
     other_ports.retain(|_, port| !summary.repos.iter().any(|repo| repo.port == Some(*port)));
     match other_ports.is_empty() {
-        true => println!("[{}]  {}", summary.project, summary.workspace),
+        true => println!("[{}]  {}", summary.project, summary.shown_branch()),
         false => println!(
             "[{}]  {}  ports: {}",
             summary.project,
-            summary.workspace,
+            summary.shown_branch(),
             ports_text(&other_ports)
         ),
     }
@@ -763,7 +764,8 @@ fn print_status_workspaces(status: &Status) {
     }
     println!("workspaces:");
     for workspace in &status.workspaces {
-        println!("  {}  {}", workspace.name, workspace.path.display());
+        let branch = workspace.own_branch().unwrap_or(&workspace.name);
+        println!("  {branch}  {}", workspace.path.display());
         print_checkouts(status, workspace);
     }
 }
@@ -780,7 +782,7 @@ fn print_checkouts(status: &Status, workspace: &WorkspaceStatus) {
     let label_width = max_width(labels.iter().map(String::as_str));
     let branch_width = max_width(readable().map(branch_label));
     let sha_width = sha_width(readable().filter_map(|c| c.commit.as_ref()));
-    let workspace_branch = workspace.branch.as_deref().unwrap_or("<branch>");
+    let workspace_branch = workspace.own_branch().unwrap_or("<branch>");
     for (repo, label) in status.repos.iter().zip(labels) {
         let detail = match checkout_of(&repo.key) {
             None => format!("no worktree: add it with `octok checkout {workspace_branch}`"),

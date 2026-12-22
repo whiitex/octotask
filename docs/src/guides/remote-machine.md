@@ -47,7 +47,7 @@ shop-backend (backend)    staging  git@github.com:acme/shop-backend.git   api-de
 
 ```console
 $ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
   shop-backend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-cart/shop-backend
 $ ls
 shop-frontend
@@ -66,7 +66,7 @@ repos:
   shop-backend (backend)    staging  de08597  Fix order totals (5 hours ago)  [api-dev-1:/home/ubuntu/.octotask]
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-backend (backend)    feat/cart  de08597  Fix order totals (5 hours ago)  [not on the remote]  [api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-cart/shop-backend]
 ```
@@ -89,7 +89,7 @@ repos:
   shop-backend (backend)    staging  de08597  Fix order totals (5 hours ago)  [api-dev-1:/home/ubuntu/.octotask]
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-backend (backend)    feat/cart  966f9ed  Add the cart endpoint (10 minutes ago)  [not on the remote]  [api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-cart/shop-backend]
 ```
@@ -132,12 +132,12 @@ With no folder here, the workspace prints `<host>:<path>`:
 
 ```console
 $ octok branch feat/x --location api-dev-1
-created workspace `feat-x` in shop
+created workspace `feat/x` in shop
   shop-frontend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-x/shop-frontend
   shop-backend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-x/shop-backend
 api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-x
 $ octok rm feat/x
-removed workspace `feat-x` from shop
+removed workspace `feat/x` from shop
 ```
 
 ## Example: type the ssh passphrase once
@@ -174,10 +174,10 @@ A repository or a project moves only while no workspace uses it:
 
 ```console
 $ octok project set --location api-dev-1
-error: project `shop` still has workspaces: feat-cart
+error: project `shop` still has workspaces: feat/cart
 remove them first with `octok rm <branch>`
 $ octok rm feat/cart
-removed workspace `feat-cart` from shop
+removed workspace `feat/cart` from shop
 $ octok repo set backend --no-location
 updated `shop-backend (backend)` in shop
 ```

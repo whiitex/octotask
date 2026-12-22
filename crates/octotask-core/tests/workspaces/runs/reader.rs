@@ -1,6 +1,6 @@
 use std::fs;
 
-use octotask_core::{Error, Outcome, RunState, find_run, start_workspace};
+use octotask_core::{Error, Force, Outcome, RunState, find_run, start_workspace};
 
 use super::{last_run, one_run, one_run_of, run_json, workspace_logs};
 use crate::up::{WORKSPACE, workspace_with_commands};
@@ -29,7 +29,8 @@ fn the_last_run_is_found_with_its_state() {
 #[test]
 fn a_run_in_progress_is_running_and_a_killed_one_is_interrupted() {
     let fx = workspace_with_commands(&[("api", Some("sleep 300"))]);
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
 
     let live = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
     assert_eq!(live.state, RunState::Running);
@@ -164,6 +165,27 @@ fn a_workspace_without_runs_has_none() {
         };
         assert_eq!((workspace.as_str(), of.as_deref()), (WORKSPACE, repo));
     }
+}
+
+#[test]
+fn a_run_shows_the_branch_of_its_workspace() {
+    let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
+    one_run(&fx);
+    let dir = last_run(&fx);
+    let mut summary = run_json(&dir);
+    assert_eq!(summary["workspace"], WORKSPACE);
+    assert_eq!(summary["branch"], "feat/login");
+    let shown = |summary: &serde_json::Value| {
+        fs::write(dir.join("run.json"), summary.to_string()).unwrap();
+        let run = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
+        run.summary.shown_branch().to_string()
+    };
+
+    // A run of an older version lacks the branch: its repos may say it.
+    summary.as_object_mut().unwrap().remove("branch");
+    assert_eq!(shown(&summary), "feat/login");
+    summary["repos"][0]["branch"] = "other".into();
+    assert_eq!(shown(&summary), WORKSPACE);
 }
 
 #[test]

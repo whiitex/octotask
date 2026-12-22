@@ -75,7 +75,7 @@ A teammate pushes to `feat/cart` after you, and `octok pull` brings the commit i
 
 ```console
 $ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 $ cd shop-backend
 $ echo 'print(1)' > cart.py
 $ git add cart.py

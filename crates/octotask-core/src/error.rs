@@ -39,6 +39,20 @@ pub enum Error {
         path: String,
         reason: &'static str,
     },
+    #[error("invalid input path `{path}` of repo `{repo}`: {reason}")]
+    InvalidInputPath {
+        repo: String,
+        path: String,
+        reason: &'static str,
+    },
+    #[error(
+        "repo `{repo}` has `{setting}` but no `{command}` command: set one with `octok repo set {repo} --{command} <command>`"
+    )]
+    MissingCommand {
+        repo: String,
+        setting: &'static str,
+        command: &'static str,
+    },
     #[error("env `{name}` of repo `{repo}` uses `{{{{ {variable} }}}}`, which is not defined")]
     UndefinedVariable {
         repo: String,
@@ -155,6 +169,14 @@ pub enum Error {
     NothingToRun(String),
     #[error("repo `{0}` has no `run` command: set one with `octok repo set {0} --run <command>`")]
     NoRunCommand(String),
+    /// `step` is `setup` or `build`, which `octok up --<step>` runs even when up to date.
+    #[error(
+        "no repo to start in workspace `{workspace}` has a `{step}` command for `--{step}`: set one with `octok repo set <repo> --{step} <command>`"
+    )]
+    NothingToForce {
+        workspace: String,
+        step: &'static str,
+    },
     #[error(
         "repo `{repo}` has no worktree in workspace `{workspace}`: add it with `octok checkout <branch>`"
     )]
@@ -243,6 +265,8 @@ impl Error {
             | Self::InvalidEnv { .. }
             | Self::InvalidPorts { .. }
             | Self::InvalidLogPath { .. }
+            | Self::InvalidInputPath { .. }
+            | Self::MissingCommand { .. }
             | Self::EnvCycle(_)
             | Self::InvalidUrl(_)
             | Self::NoRepoKey(_)
@@ -261,6 +285,7 @@ impl Error {
             | Self::WorkspaceNotFound(_)
             | Self::NothingToRun(_)
             | Self::NoRunCommand(_)
+            | Self::NothingToForce { .. }
             | Self::NoWorktree { .. }
             | Self::NoRuns { .. }
             | Self::RunNotFound { .. }
@@ -296,6 +321,7 @@ impl Error {
 
     /// The code of the error and the data it carries, by name. Both are an interface: a
     /// released code or name keeps its meaning, whatever the variant is called later.
+    /// A variant holds the branch of a workspace, for the message: a program gets its name.
     fn code_and_details(&self) -> (&'static str, Value) {
         match self {
             Self::InvalidName {
@@ -328,6 +354,18 @@ impl Error {
             Self::InvalidLogPath { repo, path, reason } => (
                 "invalid_log_path",
                 json!({"repo": repo, "path": path, "reason": reason}),
+            ),
+            Self::InvalidInputPath { repo, path, reason } => (
+                "invalid_input_path",
+                json!({"repo": repo, "path": path, "reason": reason}),
+            ),
+            Self::MissingCommand {
+                repo,
+                setting,
+                command,
+            } => (
+                "missing_command",
+                json!({"repo": repo, "setting": setting, "command": command}),
             ),
             Self::UndefinedVariable {
                 repo,
@@ -368,7 +406,7 @@ impl Error {
             Self::NoRepos(project) => ("no_repos", json!({"project": project})),
             Self::RepoInUse { repo, workspaces } => (
                 "repo_in_use",
-                json!({"repo": repo, "workspaces": workspaces}),
+                json!({"repo": repo, "workspaces": workspace_names(workspaces)}),
             ),
             Self::BaseNotFound { repo, base } => {
                 ("base_not_found", json!({"repo": repo, "base": base}))
@@ -393,14 +431,14 @@ impl Error {
             }
             Self::WorkspaceHasWork { name, reasons } => (
                 "workspace_has_work",
-                json!({"workspace": name, "reasons": reasons}),
+                json!({"workspace": workspace_name(name), "reasons": reasons}),
             ),
             Self::ProjectInUse {
                 project,
                 workspaces,
             } => (
                 "project_in_use",
-                json!({"project": project, "workspaces": workspaces}),
+                json!({"project": project, "workspaces": workspace_names(workspaces)}),
             ),
             Self::WorkspaceOfAnotherBranch { name, branch } => (
                 "workspace_of_another_branch",
@@ -408,32 +446,41 @@ impl Error {
             ),
             Self::ReviewsOtherBranches { name, reviewed } => (
                 "reviews_other_branches",
-                json!({"workspace": name, "reviewed": reviewed}),
+                json!({"workspace": workspace_name(name), "reviewed": reviewed}),
             ),
-            Self::WorkspaceExists { name, path } => {
-                ("workspace_exists", json!({"workspace": name, "path": path}))
-            }
-            // Some callers have the branch and some the name: the name is what a program gets.
+            Self::WorkspaceExists { name, path } => (
+                "workspace_exists",
+                json!({"workspace": workspace_name(name), "path": path}),
+            ),
             Self::WorkspaceNotFound(branch) => (
                 "workspace_not_found",
                 json!({"workspace": workspace_name(branch)}),
             ),
             Self::NotInWorkspace(usage) => ("not_in_workspace", json!({"usage": usage})),
-            Self::NothingToRun(workspace) => ("nothing_to_run", json!({"workspace": workspace})),
+            Self::NothingToRun(workspace) => (
+                "nothing_to_run",
+                json!({"workspace": workspace_name(workspace)}),
+            ),
             Self::NoRunCommand(repo) => ("no_run_command", json!({"repo": repo})),
-            Self::NoWorktree { repo, workspace } => {
-                ("no_worktree", json!({"repo": repo, "workspace": workspace}))
-            }
-            Self::NoRuns { workspace, repo } => {
-                ("no_runs", json!({"workspace": workspace, "repo": repo}))
-            }
+            Self::NothingToForce { workspace, step } => (
+                "nothing_to_force",
+                json!({"workspace": workspace_name(workspace), "step": step}),
+            ),
+            Self::NoWorktree { repo, workspace } => (
+                "no_worktree",
+                json!({"repo": repo, "workspace": workspace_name(workspace)}),
+            ),
+            Self::NoRuns { workspace, repo } => (
+                "no_runs",
+                json!({"workspace": workspace_name(workspace), "repo": repo}),
+            ),
             Self::RunNotFound {
                 workspace,
                 run,
                 repo,
             } => (
                 "run_not_found",
-                json!({"workspace": workspace, "run": run, "repo": repo}),
+                json!({"workspace": workspace_name(workspace), "run": run, "repo": repo}),
             ),
             Self::StaleDevChanges { repo, files } => {
                 ("stale_dev_changes", json!({"repo": repo, "files": files}))
@@ -480,6 +527,13 @@ impl Serialize for Error {
         }
         map.end()
     }
+}
+
+fn workspace_names(branches: &[String]) -> Vec<String> {
+    branches
+        .iter()
+        .map(|branch| workspace_name(branch))
+        .collect()
 }
 
 fn indented(lines: &[String]) -> String {

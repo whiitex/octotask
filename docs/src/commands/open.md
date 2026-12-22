@@ -51,7 +51,7 @@ $ octok repo add git@github.com:acme/shop-backend.git --alias backend --location
 added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
 cloned at api-dev-1:/home/ubuntu/.octotask
 $ octok checkout feat/login
-created workspace `feat-login` in shop
+created workspace `feat/login` in shop
   branch from the remote: shop-frontend, shop-backend
   shop-backend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-login/shop-backend
 /Users/you/.octotask/workspaces/shop/feat-login

@@ -15,6 +15,7 @@ use std::str::Chars;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use super::workspace::workspace_name;
 use crate::{Error, Result};
 
 pub(crate) use reader::last_ports;
@@ -82,6 +83,9 @@ pub struct RunSummary {
     pub run: String,
     pub project: String,
     pub workspace: String,
+    /// The branch that names the workspace. Runs of older versions lack it.
+    #[serde(default)]
+    pub branch: Option<String>,
     pub started: String,
     pub stopped: Option<String>,
     pub ended: Option<String>,
@@ -89,6 +93,19 @@ pub struct RunSummary {
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub ports: IndexMap<String, u16>,
     pub repos: Vec<RepoRun>,
+}
+
+impl RunSummary {
+    /// The branch to show for the workspace: for a run that lacks it, the one of its repos
+    /// that names the workspace, else the name.
+    pub fn shown_branch(&self) -> &str {
+        let of_repos = self.repos.iter().map(|repo| &repo.branch);
+        std::iter::once(&self.branch)
+            .chain(of_repos)
+            .filter_map(Option::as_deref)
+            .find(|branch| workspace_name(branch) == self.workspace)
+            .unwrap_or(&self.workspace)
+    }
 }
 
 /// What `run.json` says about one repo of a run.

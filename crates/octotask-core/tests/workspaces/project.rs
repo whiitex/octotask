@@ -47,7 +47,7 @@ fn remove_project_is_refused_while_it_has_workspaces() {
 
     assert!(
         matches!(&err, Error::ProjectInUse { project, workspaces }
-            if project == PROJECT && workspaces == &["feat-login"]),
+            if project == PROJECT && workspaces == &["feat/login"]),
         "{err:?}"
     );
     assert!(fx.cache_dir("frontend").is_dir());

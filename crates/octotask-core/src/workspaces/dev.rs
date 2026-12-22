@@ -201,7 +201,7 @@ pub struct DevChanges {
 pub fn save_dev_changes(
     home: &Home,
     project: &Project,
-    workspace: &str,
+    branch: &str,
     repos: &[&str],
     files: &[&str],
 ) -> Result<Vec<DevChanges>> {
@@ -209,10 +209,10 @@ pub fn save_dev_changes(
     let chosen = chosen_keys(project, repos)?;
     let mut not_found: Vec<&str> = files.to_vec();
     let mut saved = Vec::new();
-    let members = members_of_existing(home, project, workspace)?;
+    let members = members_of_existing(home, project, branch)?;
     for member in only_chosen(members, chosen.as_deref()) {
         if chosen.is_some() {
-            member.require_worktree(workspace)?;
+            member.require_worktree(branch)?;
         } else if !member.has_worktree()? {
             continue;
         }

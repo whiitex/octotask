@@ -268,7 +268,7 @@ fn unregister_repo_used_by_a_workspace_is_refused() {
     let err = unregister_repo(&fx.registry(), PROJECT, "frontend").unwrap_err();
 
     assert!(
-        matches!(&err, Error::RepoInUse { workspaces, .. } if workspaces == &["feat-login"]),
+        matches!(&err, Error::RepoInUse { workspaces, .. } if workspaces == &["feat/login"]),
         "{err:?}"
     );
     assert!(fx.project().repos.contains_key("frontend"));
@@ -833,6 +833,73 @@ fn a_log_path_both_added_and_removed_changes_nothing() {
     assert!(
         matches!(&error, Error::InvalidLogPath { repo, path, reason }
             if repo == "frontend" && path == "logs" && *reason == "is both added and removed"),
+        "{error:?}"
+    );
+    assert_eq!(fx.project(), before);
+}
+
+#[test]
+fn update_repo_sets_and_removes_the_build_and_the_inputs_and_checks() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    let update = |changes: &RepoChanges| {
+        update_repo(&fx.registry(), PROJECT, "frontend", changes, |_, _| {
+            Ok(false)
+        })
+    };
+
+    update(&RepoChanges {
+        setup: Some(Some("npm ci")),
+        setup_inputs: Some(Some(&["package-lock.json"])),
+        setup_check: Some(Some("test -d node_modules")),
+        build: Some(Some("npm run build")),
+        build_inputs: Some(Some(&[".", ".env"])),
+        build_check: Some(Some("test -f .next/BUILD_ID")),
+        ..Default::default()
+    })
+    .unwrap();
+    let repo = &fx.project().repos["frontend"];
+    assert_eq!(repo.setup_inputs, ["package-lock.json"]);
+    assert_eq!(repo.setup_check.as_deref(), Some("test -d node_modules"));
+    assert_eq!(repo.build.as_deref(), Some("npm run build"));
+    assert_eq!(repo.build_inputs, [".", ".env"]);
+    assert_eq!(repo.build_check.as_deref(), Some("test -f .next/BUILD_ID"));
+
+    update(&RepoChanges {
+        setup: Some(None),
+        build_inputs: Some(None),
+        build_check: Some(None),
+        ..Default::default()
+    })
+    .unwrap();
+    let repo = &fx.project().repos["frontend"];
+    assert_eq!(repo.setup, None);
+    assert!(repo.setup_inputs.is_empty());
+    assert_eq!(repo.setup_check, None);
+    assert_eq!(repo.build.as_deref(), Some("npm run build"));
+    assert!(repo.build_inputs.is_empty());
+    assert_eq!(repo.build_check, None);
+}
+
+#[test]
+fn update_repo_refuses_inputs_without_their_command_and_changes_nothing() {
+    let fx = Fixture::new();
+    fx.register(&fx.remote("frontend"));
+    let before = fx.project();
+
+    let changes = RepoChanges {
+        setup: Some(Some("npm ci")),
+        build_inputs: Some(Some(&["."])),
+        ..Default::default()
+    };
+    let error = update_repo(&fx.registry(), PROJECT, "frontend", &changes, |_, _| {
+        Ok(false)
+    })
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, Error::MissingCommand { repo, setting, command }
+            if repo == "frontend" && *setting == "build_inputs" && *command == "build"),
         "{error:?}"
     );
     assert_eq!(fx.project(), before);

@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use super::{RunDir, RunSummary, SUMMARY_FILE, files_path, is_live, list_runs, terminal_path};
-use crate::workspaces::workspace::members_of_existing;
+use crate::workspaces::workspace::{members_of_existing, workspace_name};
 use crate::{Error, Home, Project, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -56,18 +56,18 @@ impl Run {
     }
 }
 
-/// The run `id` of the workspace, or its last one; with `repo`, a key, the last one that started it.
+/// The run `id` of the workspace of `branch`, or its last one; with `repo`, a key, the last one that started it.
 pub fn find_run(
     home: &Home,
     project: &Project,
-    workspace: &str,
+    branch: &str,
     id: Option<&str>,
     repo: Option<&str>,
 ) -> Result<Run> {
-    let runs = list_runs(&home.workspace_logs_dir(&project.name, workspace))?;
+    let runs = list_runs(&home.workspace_logs_dir(&project.name, &workspace_name(branch)))?;
     match id {
-        Some(id) => run_by_id(runs, workspace, id, repo),
-        None => last_run(home, project, runs, workspace, repo),
+        Some(id) => run_by_id(runs, branch, id, repo),
+        None => last_run(home, project, runs, branch, repo),
     }
 }
 
@@ -145,9 +145,9 @@ impl RunSummary {
 }
 
 /// The run folder named `id`, compared with the names only so that `id` never leads elsewhere.
-fn run_by_id(runs: Vec<RunDir>, workspace: &str, id: &str, repo: Option<&str>) -> Result<Run> {
+fn run_by_id(runs: Vec<RunDir>, branch: &str, id: &str, repo: Option<&str>) -> Result<Run> {
     let not_found = |repo: Option<&str>| Error::RunNotFound {
-        workspace: workspace.to_string(),
+        workspace: branch.to_string(),
         run: id.to_string(),
         repo: repo.map(str::to_string),
     };
@@ -168,7 +168,7 @@ fn last_run(
     home: &Home,
     project: &Project,
     runs: Vec<RunDir>,
-    workspace: &str,
+    branch: &str,
     repo: Option<&str>,
 ) -> Result<Run> {
     for run in runs {
@@ -180,9 +180,9 @@ fn last_run(
         }
     }
     // Only now, so that reading a run never reaches another machine.
-    members_of_existing(home, project, workspace)?;
+    members_of_existing(home, project, branch)?;
     Err(Error::NoRuns {
-        workspace: workspace.to_string(),
+        workspace: branch.to_string(),
         repo: repo.map(str::to_string),
     })
 }

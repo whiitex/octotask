@@ -45,7 +45,7 @@ A plugin of Claude Code cannot set the status line, so the [octotask plugin](../
   The lines go away when `octok up` ends: [`octok logs`](logs.md) says how.
 - **The address** is the machine of the repository, `localhost` for this one, and the port in its [env value](up.md#rules) `PORT`, written there or chosen by `octok`.
   Without a `PORT`, the line says only `running`.
-- **`running`** means that the commands of the repository have not ended: the setup may still be going, and `octok` does not check that the port answers.
+- **`running`** means that the commands of the repository have not ended: the setup or the build may still be going, and `octok` does not check that the port answers.
 - **Each session has its own:** `octok` saves the workspace under the session that runs it, which Claude Code names in `CLAUDE_CODE_SESSION_ID`.
   A workspace opened in another terminal does not change the line.
 - **Removed workspaces:** `octok rm` and `octok project rm` forget the sessions of what they remove.
@@ -75,12 +75,12 @@ $ octok repo add git@github.com:acme/shop-frontend.git --alias frontend
 added `shop-frontend (frontend)` to shop: git@github.com:acme/shop-frontend.git
 $ export CLAUDE_CODE_SESSION_ID=demo
 $ octok branch feat/cart
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 /Users/you/.octotask/workspaces/shop/feat-cart
 $ echo '{"session_id":"demo"}' | octok statusline --json
 {"schema":1,"project":"shop","branch":"feat/cart","runs":[]}
 $ octok rm feat/cart
-removed workspace `feat-cart` from shop
+removed workspace `feat/cart` from shop
 $ echo '{"session_id":"demo"}' | octok statusline --json
 {"schema":1,"project":null,"branch":null,"runs":[]}
 ```

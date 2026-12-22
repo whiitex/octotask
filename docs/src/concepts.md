@@ -80,8 +80,8 @@ The cache of a repository is a bare clone at `~/.octotask/cache/<project>/<key>.
 
 A workspace is the folder of one feature: a checkout of every repository, all on the same branch.
 
-- **Its name** is the branch with `/` replaced by `-`: `feat/login` lives in `feat-login`.
-  `feat/login` and `feat-login` give the same name, so only one of them can have a workspace.
+- **Its name** is the branch, and its folder is the branch with `/` replaced by `-`: `feat/login` lives in `feat-login`.
+  `feat/login` and `feat-login` give the same folder, so only one of them can have a workspace.
 - **A checkout** is a git worktree of the cache, in the folder named after the key, where `git` works as usual.
   A branch can be checked out in one place at a time, so every workspace has its own branches.
 - **Its path** is `~/.octotask/workspaces/<project>/<workspace>`, printed by the commands that create it, so `cd "$(octok branch feat/login)"` enters it.

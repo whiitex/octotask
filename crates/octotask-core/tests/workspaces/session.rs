@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
 use octotask_core::{
     Placement, SessionWorkspace, create_workspace, remember_session, remove_project,
-    remove_workspace, session_workspace,
+    remove_workspace, review_workspace, session_workspace,
 };
 
 use super::{Fixture, PROJECT, git};
@@ -76,6 +77,28 @@ fn the_folder_gives_the_branch_that_names_the_workspace() {
     git(&root.join("frontend"), &["checkout", "--quiet", "--detach"]);
     assert_eq!(of(&root), Some(workspace(PROJECT, "feat-login")));
     assert_eq!(of(fx.tmp.path()), None);
+}
+
+#[test]
+fn the_folder_of_a_review_gives_its_branch_when_no_checkout_is_on_it() {
+    let fx = Fixture::new();
+    let remote = fx.remote("backend");
+    git(&fx.remote_dir("backend"), &["branch", "feat/login"]);
+    fx.register(&remote);
+    review_workspace(
+        &fx.registry(),
+        PROJECT,
+        "review/login",
+        &HashMap::from([("backend".to_string(), "feat/login".to_string())]),
+        &Placement::default(),
+        false,
+    )
+    .unwrap();
+    let dir = fx.workspace_dir("review-login");
+
+    let found = session_workspace(&fx.home(), None, Some(&dir)).unwrap();
+
+    assert_eq!(found, Some(workspace(PROJECT, "review/login")));
 }
 
 #[test]
