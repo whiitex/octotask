@@ -6,7 +6,7 @@ mod writer;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use octotask_core::{RunState, find_run, plain_text, start_workspace};
+use octotask_core::{Force, RunState, find_run, plain_text, start_workspace};
 use serde_json::Value;
 
 use crate::up::{WORKSPACE, workspace_with_commands};
@@ -81,7 +81,14 @@ fn one_run(fx: &Fixture) -> String {
 
 /// Runs these repos of the workspace to the end and returns the id of their run.
 fn one_run_of(fx: &Fixture, repos: &[&str]) -> String {
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, repos).unwrap();
+    let running = start_workspace(
+        &fx.home(),
+        &fx.project(),
+        WORKSPACE,
+        repos,
+        Force::default(),
+    )
+    .unwrap();
     let id = file_name(running.logs());
     running.wait(|_| {});
     id

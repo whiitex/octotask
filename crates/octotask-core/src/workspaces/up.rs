@@ -16,8 +16,8 @@ use super::log_files::LogFiles;
 use super::ports::choose_ports;
 use super::runs::{Outcome, RepoStart, RunLog, plain_text};
 use super::workspace::{Member, chosen_keys, members_of_existing, only_chosen};
-use crate::adapters::{Commands, Lifeline, Supervised, require_rsync, supervise};
-use crate::{Error, Home, Project, Result};
+use crate::adapters::{Commands, Lifeline, Step, Supervised, require_rsync, supervise};
+use crate::{Error, Home, Project, Repo, Result};
 
 /// How often the log files of a running repo are copied.
 const COPY_INTERVAL: Duration = Duration::from_secs(5);
@@ -117,16 +117,24 @@ struct Copier {
     thread: JoinHandle<()>,
 }
 
+/// Steps that run even when they look up to date.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Force {
+    pub setup: bool,
+    pub build: bool,
+}
+
 /// Starts the repos of the workspace in their checkouts, each with its `run` command
-/// after the setup that is due. `repos` are keys or aliases: none means every repo that
-/// has a `run` command. Nothing is started unless every one of them can be.
+/// after the setup and the build that are due. `repos` are keys or aliases: none means every
+/// repo that has a `run` command. Nothing is started unless every one of them can be.
 pub fn start_workspace(
     home: &Home,
     project: &Project,
     workspace: &str,
     repos: &[&str],
+    force: Force,
 ) -> Result<Running> {
-    let mut to_run = repos_to_run(home, project, workspace, repos)?;
+    let mut to_run = repos_to_run(home, project, workspace, repos, force)?;
     let readers: Vec<_> = to_run
         .iter()
         .map(|(member, _)| (member.key, &member.location))
@@ -288,6 +296,7 @@ fn repos_to_run<'a>(
     project: &'a Project,
     workspace: &str,
     repos: &[&str],
+    force: Force,
 ) -> Result<Vec<(Member<'a>, Commands<'a>)>> {
     let members = members_of_existing(home, project, workspace)?;
     let chosen = chosen_keys(project, repos)?;
@@ -302,14 +311,67 @@ fn repos_to_run<'a>(
             continue;
         };
         member.require_worktree(workspace)?;
-        let setup = member.repo.setup.as_deref();
-        let env = Vec::new();
-        to_run.push((member, Commands { run, setup, env }));
+        let commands = Commands {
+            run,
+            setup: setup_step(member.repo, force.setup),
+            build: build_step(member.repo, force.build),
+            env: Vec::new(),
+        };
+        to_run.push((member, commands));
     }
     if to_run.is_empty() {
         return Err(Error::NothingToRun(workspace.to_string()));
     }
+    refuse_nothing_to_force(workspace, &to_run, force)?;
     Ok(to_run)
+}
+
+fn setup_step(repo: &Repo, forced: bool) -> Option<Step<'_>> {
+    Some(Step {
+        command: repo.setup.as_deref()?,
+        inputs: &repo.setup_inputs,
+        check: repo.setup_check.as_deref(),
+        forced,
+    })
+}
+
+/// A build with neither inputs nor a check cannot tell it is up to date: it runs at every start.
+fn build_step(repo: &Repo, forced: bool) -> Option<Step<'_>> {
+    let plain = repo.build_inputs.is_empty() && repo.build_check.is_none();
+    Some(Step {
+        command: repo.build.as_deref()?,
+        inputs: &repo.build_inputs,
+        check: repo.build_check.as_deref(),
+        forced: forced || plain,
+    })
+}
+
+/// `--setup` and `--build` need a repo to start with that command.
+fn refuse_nothing_to_force(
+    workspace: &str,
+    to_run: &[(Member, Commands)],
+    force: Force,
+) -> Result<()> {
+    let has = |step: fn(&Commands) -> bool| to_run.iter().any(|(_, commands)| step(commands));
+    let steps = [
+        (
+            "setup",
+            force.setup,
+            has(|commands| commands.setup.is_some()),
+        ),
+        (
+            "build",
+            force.build,
+            has(|commands| commands.build.is_some()),
+        ),
+    ];
+    match steps.into_iter().find(|(_, forced, has)| *forced && !has) {
+        Some((step, ..)) => Err(Error::NothingToForce {
+            workspace: workspace.to_string(),
+            step,
+        }),
+        None => Ok(()),
+    }
 }
 
 /// What the run folder says about each repo to run, read before anything starts.

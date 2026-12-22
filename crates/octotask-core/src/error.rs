@@ -39,6 +39,20 @@ pub enum Error {
         path: String,
         reason: &'static str,
     },
+    #[error("invalid input path `{path}` of repo `{repo}`: {reason}")]
+    InvalidInputPath {
+        repo: String,
+        path: String,
+        reason: &'static str,
+    },
+    #[error(
+        "repo `{repo}` has `{setting}` but no `{command}` command: set one with `octok repo set {repo} --{command} <command>`"
+    )]
+    MissingCommand {
+        repo: String,
+        setting: &'static str,
+        command: &'static str,
+    },
     #[error("env `{name}` of repo `{repo}` uses `{{{{ {variable} }}}}`, which is not defined")]
     UndefinedVariable {
         repo: String,
@@ -155,6 +169,14 @@ pub enum Error {
     NothingToRun(String),
     #[error("repo `{0}` has no `run` command: set one with `octok repo set {0} --run <command>`")]
     NoRunCommand(String),
+    /// `step` is `setup` or `build`, which `octok up --<step>` runs even when up to date.
+    #[error(
+        "no repo to start in workspace `{workspace}` has a `{step}` command for `--{step}`: set one with `octok repo set <repo> --{step} <command>`"
+    )]
+    NothingToForce {
+        workspace: String,
+        step: &'static str,
+    },
     #[error(
         "repo `{repo}` has no worktree in workspace `{workspace}`: add it with `octok checkout <branch>`"
     )]
@@ -243,6 +265,8 @@ impl Error {
             | Self::InvalidEnv { .. }
             | Self::InvalidPorts { .. }
             | Self::InvalidLogPath { .. }
+            | Self::InvalidInputPath { .. }
+            | Self::MissingCommand { .. }
             | Self::EnvCycle(_)
             | Self::InvalidUrl(_)
             | Self::NoRepoKey(_)
@@ -261,6 +285,7 @@ impl Error {
             | Self::WorkspaceNotFound(_)
             | Self::NothingToRun(_)
             | Self::NoRunCommand(_)
+            | Self::NothingToForce { .. }
             | Self::NoWorktree { .. }
             | Self::NoRuns { .. }
             | Self::RunNotFound { .. }
@@ -328,6 +353,18 @@ impl Error {
             Self::InvalidLogPath { repo, path, reason } => (
                 "invalid_log_path",
                 json!({"repo": repo, "path": path, "reason": reason}),
+            ),
+            Self::InvalidInputPath { repo, path, reason } => (
+                "invalid_input_path",
+                json!({"repo": repo, "path": path, "reason": reason}),
+            ),
+            Self::MissingCommand {
+                repo,
+                setting,
+                command,
+            } => (
+                "missing_command",
+                json!({"repo": repo, "setting": setting, "command": command}),
             ),
             Self::UndefinedVariable {
                 repo,
@@ -421,6 +458,10 @@ impl Error {
             Self::NotInWorkspace(usage) => ("not_in_workspace", json!({"usage": usage})),
             Self::NothingToRun(workspace) => ("nothing_to_run", json!({"workspace": workspace})),
             Self::NoRunCommand(repo) => ("no_run_command", json!({"repo": repo})),
+            Self::NothingToForce { workspace, step } => (
+                "nothing_to_force",
+                json!({"workspace": workspace, "step": step}),
+            ),
             Self::NoWorktree { repo, workspace } => {
                 ("no_worktree", json!({"repo": repo, "workspace": workspace}))
             }

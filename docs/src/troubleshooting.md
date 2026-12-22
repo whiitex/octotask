@@ -161,12 +161,15 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 |---|---|---|
 | ``no repo of workspace `feat-login` has a `run` command ...`` | `nothing_to_run`, 3 | Set one with `octok repo set <repo> --run <command>`. |
 | ``repo `shop-backend` has no `run` command ...`` | `no_run_command`, 3 | Set one for the repository you named. |
+| ``no repo to start in workspace `feat-login` has a `build` command for `--build` ...`` | `nothing_to_force`, 3 | Set the command with `octok repo set <repo> --build <command>`, or leave out `--build`. The same goes for `setup` and `--setup`. |
 | ``env `API` of repo `shop-frontend` uses `{{ repos.backend.env.PORT }}`, which is not defined`` | `undefined_variable`, 3 | Set it with `octok repo set backend --env PORT=<value>`, or with `--branch` for this workspace only. |
 | ``no free port for `backend` in 9005,9100-9110 on local, api-dev-1`` | `no_free_port`, 5 | Stop another `octok up` that holds one, found with `octok status --services`, or allow more ports with `octok project set --port`. |
 | ``invalid ports `<name>`: <reason>`` | `invalid_ports`, 2 | Give `any`, or ports from 1 to 65535 and `a-b` ranges joined by `,`. |
 | ``env values refer to each other in a loop: shop-backend.A -> shop-backend.B -> ...`` | `env_cycle`, 2 | Change one value of the chain so that it no longer reads the next. |
 | ``invalid env `<name>` of repo `<repo>`: <reason>`` | `invalid_env`, 2 | Follow the [rules](commands/up.md#rules) of names, values and templates. |
 | ``invalid log path `<path>` of repo `<repo>`: <reason>`` | `invalid_log_path`, 2 | Give a path inside the checkout, as the [allowed values](reference/configuration.md#allowed-values) say, or fix it in the project file. |
+| ``invalid input path `<path>` of repo `<repo>`: <reason>`` | `invalid_input_path`, 2 | Give a path inside the checkout without a `,`, as the [allowed values](reference/configuration.md#allowed-values) say, or fix it in the project file. |
+| ``repo `shop-agent` has `build_check` but no `build` command ...`` | `missing_command`, 2 | Set the command with `octok repo set shop-agent --build <command>` first, or remove the inputs or the check from the project file. |
 | ``` `rsync` not found: install it or add it to PATH``` | `tool_not_found`, 7 | Install `rsync`: `octok up` needs it for a repository with [log files](commands/logs.md#rules). |
 | ``` `sh (mark logs)` failed in <dir> (exit status: 127)```, then a line saying that `find` is not found | `command_failed`, 1 | Install `find` on the machine of the repository: `octok up` needs it for a repository with [log files](commands/logs.md#rules), and starts nothing without it. |
 | ``repo `shop-agent` has no worktree in workspace ...`` | `no_worktree`, 3 | See the next section. |
@@ -174,7 +177,7 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 | ``workspace `feat-login` has no run `<id>` `` | `run_not_found`, 3 | Use the id of a [kept run](commands/logs.md), or leave out `--run`. |
 | ``run `<id>` of workspace `feat-login` did not start repo `shop-backend` `` | `run_not_found`, 3 | Leave out `--run` to read the last run that started it. |
 
-`<repo> | ended (exit status: N)` says how each repository ended, and a repository whose setup failed is not started: read the output above its `$ <setup command>` line, which `octok logs <repo>` prints again.
+`<repo> | ended (exit status: N)` says how each repository ended, and a repository whose setup or build failed is not started: read the output under its `$ <setup command>` or `$ <build command>` line, which `octok logs <repo>` prints again.
 ``warning: <path>: <reason>`` during `octok up` says that a write to the run folder failed: the commands go on, and [Logs](commands/logs.md) says what is saved.
 ``warning: cannot copy the logs of `<repo>`: <error>`` says that a copy of the [log files](commands/logs.md#rules) failed: the commands go on, and the next copy tries again.
 For a repository on another machine, check that `rsync` is installed there.
@@ -461,9 +464,11 @@ workspaces:
 
 Your branch and its commits stay: push it again if you need it, or remove the workspace once the work is merged.
 
-### `setup` does not run again
+### `setup` or `build` does not run again
 
-A setup command runs until it succeeds once in a checkout, and again when its text changes: change it with `octok repo set <repo> --setup <command>`, even by a space, to run it again.
+A setup or a build runs only when it is due, as [Running](commands/up.md#rules) says, and prints no line when it is skipped.
+Run it now with `octok up --setup` or `octok up --build`.
+A build that should follow a file needs it in its inputs, with `octok repo set <repo> --build-inputs <path>,...`.
 
 ### `octok checkout` created a workspace
 
