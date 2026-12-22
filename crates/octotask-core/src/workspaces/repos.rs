@@ -4,7 +4,7 @@ use serde::ser::{SerializeMap, Serializer};
 use super::cache::Cache;
 use super::dev::Store;
 use super::workspace::{workspace_name, workspaces_with_repo};
-use crate::config::{canonical_log_path, validate_branch};
+use crate::config::{canonical_path, validate_branch};
 use crate::{Error, Home, Location, OriginBranches, Project, Registry, Result};
 
 /// What a command that goes through the repos one by one did for one of them.
@@ -107,8 +107,18 @@ pub struct RepoChanges<'a> {
     pub url: Option<&'a str>,
     /// `Some(None)` goes back to the project's location.
     pub location: Option<Option<&'a Location>>,
-    /// `Some(None)` removes the setup command.
+    /// `Some(None)` removes the setup command, with its inputs and its check.
     pub setup: Option<Option<&'a str>>,
+    /// Replaces the paths whose content decides whether setup is due: `Some(None)` removes them.
+    pub setup_inputs: Option<Option<&'a [&'a str]>>,
+    /// `Some(None)` removes the setup check.
+    pub setup_check: Option<Option<&'a str>>,
+    /// `Some(None)` removes the build command, with its inputs and its check.
+    pub build: Option<Option<&'a str>>,
+    /// Replaces the paths whose content decides whether build is due: `Some(None)` removes them.
+    pub build_inputs: Option<Option<&'a [&'a str]>>,
+    /// `Some(None)` removes the build check.
+    pub build_check: Option<Option<&'a str>>,
     /// `Some(None)` removes the run command.
     pub run: Option<Option<&'a str>>,
     /// Env values by name: `None` removes one.
@@ -293,6 +303,21 @@ fn apply_changes(project: &mut Project, key: &str, changes: &RepoChanges) -> Res
     if let Some(setup) = changes.setup {
         project.set_repo_setup(key, setup)?;
     }
+    if let Some(inputs) = changes.setup_inputs {
+        project.set_repo_setup_inputs(key, inputs)?;
+    }
+    if let Some(check) = changes.setup_check {
+        project.set_repo_setup_check(key, check)?;
+    }
+    if let Some(build) = changes.build {
+        project.set_repo_build(key, build)?;
+    }
+    if let Some(inputs) = changes.build_inputs {
+        project.set_repo_build_inputs(key, inputs)?;
+    }
+    if let Some(check) = changes.build_check {
+        project.set_repo_build_check(key, check)?;
+    }
     if let Some(run) = changes.run {
         project.set_repo_run(key, run)?;
     }
@@ -322,7 +347,7 @@ fn apply_env(
 fn apply_logs(project: &mut Project, key: &str, logs: &[(&str, bool)]) -> Result<()> {
     let canonical: Vec<(&str, bool)> = logs
         .iter()
-        .map(|&(path, added)| (canonical_log_path(path), added))
+        .map(|&(path, added)| (canonical_path(path), added))
         .collect();
     if let Some(path) = contradicted(&canonical, |added| *added) {
         return Err(Error::InvalidLogPath {

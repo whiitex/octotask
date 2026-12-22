@@ -46,17 +46,41 @@ pub struct Repo {
     /// Shell command that prepares a checkout before its first run, e.g. `npm ci`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<String>,
+    /// Paths whose content decides whether setup is due, relative to the checkout.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "canonical_paths"
+    )]
+    pub setup_inputs: Vec<String>,
+    /// Command run when setup looks up to date: a non-zero exit makes it due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_check: Option<String>,
+    /// Shell command run after setup and before run, e.g. `npm run build`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    /// Paths whose content decides whether build is due, relative to the checkout.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "canonical_paths"
+    )]
+    pub build_inputs: Vec<String>,
+    /// Command run when build looks up to date: a non-zero exit makes it due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_check: Option<String>,
     /// Shell command that starts the repo, run in its checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
-    /// Environment of `setup` and `run`, by name. A value may read others through templates.
+    /// Environment of `setup`, `build`, the checks and `run`, by name. A value may read others
+    /// through templates.
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub env: IndexMap<String, String>,
     /// Files and folders the code of the repo writes its logs to, relative to the checkout.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "canonical_log_paths"
+        deserialize_with = "canonical_paths"
     )]
     pub logs: Vec<String>,
 }
@@ -161,6 +185,11 @@ impl Project {
                 base: base.map(str::to_string),
                 location: None,
                 setup: None,
+                setup_inputs: Vec::new(),
+                setup_check: None,
+                build: None,
+                build_inputs: Vec::new(),
+                build_check: None,
                 run: None,
                 env: IndexMap::new(),
                 logs: Vec::new(),
@@ -287,10 +316,71 @@ impl Project {
         Ok(())
     }
 
-    /// Sets the command that prepares a checkout of the repo. `None` removes it.
+    /// Sets the command that prepares a checkout. `None` removes it with its inputs and check.
     pub fn set_repo_setup(&mut self, key: &str, command: Option<&str>) -> Result<()> {
         let repo = self.repo_mut(key)?;
         repo.setup = checked_command("setup command", command)?;
+        if repo.setup.is_none() {
+            repo.setup_inputs.clear();
+            repo.setup_check = None;
+        }
+        Ok(())
+    }
+
+    /// Sets the paths whose content decides whether setup is due. `None` removes them.
+    pub fn set_repo_setup_inputs(&mut self, key: &str, paths: Option<&[&str]>) -> Result<()> {
+        let repo = self.repo_mut(key)?;
+        let inputs = checked_input_paths(key, paths.unwrap_or_default())?;
+        needs_command(
+            key,
+            "setup_inputs",
+            repo.setup.as_deref(),
+            !inputs.is_empty(),
+        )?;
+        repo.setup_inputs = inputs;
+        Ok(())
+    }
+
+    /// Sets the command whose failure makes setup due. `None` removes it.
+    pub fn set_repo_setup_check(&mut self, key: &str, command: Option<&str>) -> Result<()> {
+        let repo = self.repo_mut(key)?;
+        let check = checked_command("setup check", command)?;
+        needs_command(key, "setup_check", repo.setup.as_deref(), check.is_some())?;
+        repo.setup_check = check;
+        Ok(())
+    }
+
+    /// Sets the command that builds the repo. `None` removes it with its inputs and check.
+    pub fn set_repo_build(&mut self, key: &str, command: Option<&str>) -> Result<()> {
+        let repo = self.repo_mut(key)?;
+        repo.build = checked_command("build command", command)?;
+        if repo.build.is_none() {
+            repo.build_inputs.clear();
+            repo.build_check = None;
+        }
+        Ok(())
+    }
+
+    /// Sets the paths whose content decides whether build is due. `None` removes them.
+    pub fn set_repo_build_inputs(&mut self, key: &str, paths: Option<&[&str]>) -> Result<()> {
+        let repo = self.repo_mut(key)?;
+        let inputs = checked_input_paths(key, paths.unwrap_or_default())?;
+        needs_command(
+            key,
+            "build_inputs",
+            repo.build.as_deref(),
+            !inputs.is_empty(),
+        )?;
+        repo.build_inputs = inputs;
+        Ok(())
+    }
+
+    /// Sets the command whose failure makes build due. `None` removes it.
+    pub fn set_repo_build_check(&mut self, key: &str, command: Option<&str>) -> Result<()> {
+        let repo = self.repo_mut(key)?;
+        let check = checked_command("build check", command)?;
+        needs_command(key, "build_check", repo.build.as_deref(), check.is_some())?;
+        repo.build_check = check;
         Ok(())
     }
 
@@ -349,15 +439,13 @@ impl Project {
     pub fn add_repo_log(&mut self, key: &str, path: &str) -> Result<()> {
         let repo = self.repo_mut(key)?;
         let path = checked_log_path(key, path)?;
-        if !repo.logs.iter().any(|log| log == path) {
-            repo.logs.push(path.to_string());
-        }
+        push_once(&mut repo.logs, path);
         Ok(())
     }
 
     /// Removes a log path from the repo. One that is not there is not an error.
     pub fn remove_repo_log(&mut self, key: &str, path: &str) -> Result<()> {
-        let path = canonical_log_path(path);
+        let path = canonical_path(path);
         self.repo_mut(key)?.logs.retain(|log| log != path);
         Ok(())
     }
@@ -590,7 +678,7 @@ impl Project {
             if let Some(location) = &repo.location {
                 location.validate()?;
             }
-            checked_command("setup command", repo.setup.as_deref())?;
+            validate_steps(key, repo)?;
             checked_command("run command", repo.run.as_deref())?;
             for (name, value) in &repo.env {
                 checked_env(key, name, value)?;
@@ -740,45 +828,106 @@ fn checked_env(repo: &str, name: &str, value: &str) -> Result<()> {
 }
 
 /// `logs/` is the folder `logs`. A path of slashes only is left as it is, to be refused.
-pub(crate) fn canonical_log_path(path: &str) -> &str {
+pub(crate) fn canonical_path(path: &str) -> &str {
     match path.trim_end_matches('/') {
         "" => path,
         trimmed => trimmed,
     }
 }
 
-/// The log paths of a project file, canonical and each once.
-fn canonical_log_paths<'de, D: Deserializer<'de>>(
+/// The paths of a project file, canonical and each once.
+fn canonical_paths<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Vec<String>, D::Error> {
     let mut paths: Vec<String> = Vec::new();
     for path in Vec::<String>::deserialize(deserializer)? {
-        let path = canonical_log_path(&path);
-        if !paths.iter().any(|kept| kept == path) {
-            paths.push(path.to_string());
-        }
+        push_once(&mut paths, canonical_path(&path));
     }
     Ok(paths)
 }
 
-/// A log path stays inside the checkout, and on one line. Returns it canonical.
+fn push_once(paths: &mut Vec<String>, path: &str) {
+    if !paths.iter().any(|kept| kept == path) {
+        paths.push(path.to_string());
+    }
+}
+
+/// A log path stays inside the checkout. Returns it canonical.
 fn checked_log_path<'a>(repo: &str, path: &'a str) -> Result<&'a str> {
-    let reason = if path.is_empty() {
-        "must not be empty"
+    match checkout_path_problem(path) {
+        None => Ok(canonical_path(path)),
+        Some(reason) => Err(Error::InvalidLogPath {
+            repo: repo.to_string(),
+            path: path.to_string(),
+            reason,
+        }),
+    }
+}
+
+/// Input paths stay inside the checkout, without a comma: `--*-inputs` splits at commas.
+fn checked_input_paths(repo: &str, paths: &[impl AsRef<str>]) -> Result<Vec<String>> {
+    let mut checked: Vec<String> = Vec::new();
+    for path in paths.iter().map(AsRef::as_ref) {
+        let comma = path.contains(',').then_some("must not contain `,`");
+        if let Some(reason) = checkout_path_problem(path).or(comma) {
+            return Err(Error::InvalidInputPath {
+                repo: repo.to_string(),
+                path: path.to_string(),
+                reason,
+            });
+        }
+        push_once(&mut checked, canonical_path(path));
+    }
+    Ok(checked)
+}
+
+/// Why a path does not name a file or folder of the checkout on one line, if it does not.
+fn checkout_path_problem(path: &str) -> Option<&'static str> {
+    if path.is_empty() {
+        Some("must not be empty")
     } else if path.starts_with('/') {
-        "must be relative to the checkout"
+        Some("must be relative to the checkout")
     } else if path.split('/').any(|part| part == "..") {
-        "must not contain `..`"
+        Some("must not contain `..`")
     } else if path.contains('\n') {
-        "must be on one line"
+        Some("must be on one line")
     } else {
-        return Ok(canonical_log_path(path));
-    };
-    Err(Error::InvalidLogPath {
-        repo: repo.to_string(),
-        path: path.to_string(),
-        reason,
-    })
+        None
+    }
+}
+
+/// The commands of setup and build, and the inputs and checks that need them.
+fn validate_steps(key: &str, repo: &Repo) -> Result<()> {
+    checked_command("setup command", repo.setup.as_deref())?;
+    checked_command("setup check", repo.setup_check.as_deref())?;
+    checked_command("build command", repo.build.as_deref())?;
+    checked_command("build check", repo.build_check.as_deref())?;
+    checked_input_paths(key, &repo.setup_inputs)?;
+    checked_input_paths(key, &repo.build_inputs)?;
+    let (setup, build) = (repo.setup.as_deref(), repo.build.as_deref());
+    needs_command(key, "setup_inputs", setup, !repo.setup_inputs.is_empty())?;
+    needs_command(key, "setup_check", setup, repo.setup_check.is_some())?;
+    needs_command(key, "build_inputs", build, !repo.build_inputs.is_empty())?;
+    needs_command(key, "build_check", build, repo.build_check.is_some())
+}
+
+/// Inputs and a check only decide whether their command is due, so they need it.
+/// `setting` is named after its command, as `build_inputs` after `build`.
+fn needs_command(
+    repo: &str,
+    setting: &'static str,
+    command: Option<&str>,
+    is_set: bool,
+) -> Result<()> {
+    if is_set && command.is_none() {
+        let (command, _) = setting.split_once('_').unwrap_or((setting, ""));
+        return Err(Error::MissingCommand {
+            repo: repo.to_string(),
+            setting,
+            command,
+        });
+    }
+    Ok(())
 }
 
 /// A workspace is named after its branch, with `/` replaced: the name is one folder.

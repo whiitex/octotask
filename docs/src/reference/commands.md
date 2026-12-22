@@ -195,7 +195,7 @@ Arguments:
 Change the alias, the base branch, the url, the location, the commands, the env values or the log paths of a repo
 
 ```text
-Usage: octok repo set [OPTIONS] <--alias <ALIAS>|--no-alias|--base <BASE>|--no-base|--url <URL>|--location <LOCATION>|--no-location|--setup <SETUP>|--no-setup|--run <RUN>|--no-run|--env <NAME=VALUE>|--no-env <NAME>|--log <PATH>|--no-log <PATH>|--branch <BRANCH>> <REPO>
+Usage: octok repo set [OPTIONS] <--alias <ALIAS>|--no-alias|--base <BASE>|--no-base|--url <URL>|--location <LOCATION>|--no-location|--setup <SETUP>|--no-setup|--setup-inputs <PATHS>|--no-setup-inputs|--setup-check <COMMAND>|--no-setup-check|--build <BUILD>|--no-build|--build-inputs <PATHS>|--no-build-inputs|--build-check <COMMAND>|--no-build-check|--run <RUN>|--no-run|--env <NAME=VALUE>|--no-env <NAME>|--log <PATH>|--no-log <PATH>|--branch <BRANCH>> <REPO>
 ```
 
 Arguments:
@@ -212,10 +212,20 @@ Options:
 - `--location <LOCATION>`: Machine where this repo lives, overriding the project's: `local`, `<host>` or `<host>:<path>`
 - `--no-location`: Go back to the project's location
 - `--setup <SETUP>`: Shell command that `octok up` runs in a checkout before its first run, e.g. `npm ci`
-- `--no-setup`: Remove the setup command
+- `--no-setup`: Remove the setup command, its inputs and its check
+- `--setup-inputs <PATHS>`: Paths whose content decides whether setup is due, comma separated, relative to the checkout: `.` is the whole checkout. Replaces the paths set before
+- `--no-setup-inputs`: Remove the setup inputs
+- `--setup-check <COMMAND>`: Command run when setup looks up to date: a non-zero exit makes it due
+- `--no-setup-check`: Remove the setup check
+- `--build <BUILD>`: Shell command that `octok up` runs after setup and before run, e.g. `npm run build`
+- `--no-build`: Remove the build command, its inputs and its check
+- `--build-inputs <PATHS>`: Paths whose content decides whether build is due, comma separated, relative to the checkout: `.` is the whole checkout. Replaces the paths set before
+- `--no-build-inputs`: Remove the build inputs
+- `--build-check <COMMAND>`: Command run when build looks up to date: a non-zero exit makes it due
+- `--no-build-check`: Remove the build check
 - `--run <RUN>`: Shell command that `octok up` runs in the checkout to start the repo
 - `--no-run`: Remove the run command
-- `--env <NAME=VALUE>`: Env value of the setup and run commands, e.g. `PORT=9008`: can be repeated. A value can read others, e.g. `{{repos.backend.env.PORT}}`
+- `--env <NAME=VALUE>`: Env value of the setup, build, check and run commands, e.g. `PORT=9008`: can be repeated. A value can read others, e.g. `{{repos.backend.env.PORT}}`
 - `--no-env <NAME>`: Remove an env value: can be repeated
 - `--log <PATH>`: File or folder the code of the repo writes its logs to, relative to the checkout: octok up copies what changes there. Can be repeated
 - `--no-log <PATH>`: Stop copying a log path: can be repeated
@@ -332,6 +342,8 @@ Options:
 
 - `-b, --branch <BRANCH>`: Branch of the workspace (defaults to the workspace of the current directory)
 - `--inline`: Show the output of every repo here, also in a terminal where octok opens a pane per repo
+- `--setup`: Run the `setup` command of the repos even when it is up to date
+- `--build`: Run the `build` command of the repos even when it is up to date
 
 ## `octok logs`
 

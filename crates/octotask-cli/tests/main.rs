@@ -3529,6 +3529,151 @@ fn repo_set_changes_the_setup_and_run_commands() {
 }
 
 #[test]
+fn repo_set_changes_the_build_and_the_inputs_and_checks_of_setup_and_build() {
+    let env = Env::with_repos(&["frontend"]);
+
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--setup",
+        "npm ci",
+        "--setup-inputs",
+        "package-lock.json",
+        "--setup-check",
+        "test -d node_modules",
+        "--build",
+        "npm run build",
+        "--build-inputs",
+        ".,.env,app/",
+        "--build-check",
+        "test -f .next/BUILD_ID",
+    ])
+    .assert()
+    .success()
+    .stdout("updated `frontend` in deeptree\n");
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(
+        yaml.contains("    setup: npm ci\n    setup_inputs:\n    - package-lock.json\n    setup_check: test -d node_modules\n    build: npm run build\n    build_inputs:\n    - '.'\n    - .env\n    - app\n    build_check: test -f .next/BUILD_ID\n"),
+        "{yaml}"
+    );
+
+    env.octok(&["repo", "set", "frontend", "--build-inputs", "src"])
+        .assert()
+        .success();
+    assert!(
+        env.read("projects/deeptree.yaml")
+            .contains("    build_inputs:\n    - src\n    build_check")
+    );
+
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--no-build-inputs",
+        "--no-build-check",
+    ])
+    .assert()
+    .success();
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(!yaml.contains("build_"), "{yaml}");
+    assert!(yaml.contains("    build: npm run build\n"), "{yaml}");
+
+    env.octok(&["repo", "set", "frontend", "--no-setup", "--no-build"])
+        .assert()
+        .success();
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(!yaml.contains("setup") && !yaml.contains("build"), "{yaml}");
+}
+
+#[test]
+fn repo_set_refuses_inputs_and_checks_without_their_command() {
+    let env = Env::with_repos(&["frontend"]);
+
+    for (flag, value, setting, command) in [
+        ("--setup-inputs", ".", "setup_inputs", "setup"),
+        ("--setup-check", "true", "setup_check", "setup"),
+        ("--build-inputs", ".", "build_inputs", "build"),
+        ("--build-check", "true", "build_check", "build"),
+    ] {
+        env.octok(&["repo", "set", "frontend", flag, value])
+            .assert()
+            .code(2)
+            .stderr(format!("error: repo `frontend` has `{setting}` but no `{command}` command: set one with `octok repo set frontend --{command} <command>`\n"));
+        env.octok(&[
+            "repo",
+            "set",
+            "frontend",
+            flag,
+            value,
+            &format!("--no-{command}"),
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(format!(
+            "cannot be used with '--no-{command}'"
+        )));
+    }
+    assert!(!env.read("projects/deeptree.yaml").contains("build"));
+}
+
+#[test]
+fn repo_set_refuses_an_unusable_input_path() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["repo", "set", "frontend", "--build", "npm run build"])
+        .assert()
+        .success();
+
+    for (paths, refused, reason) in [
+        ("/etc", "/etc", "must be relative to the checkout"),
+        ("src,../shared", "../shared", "must not contain `..`"),
+        ("src,,app", "", "must not be empty"),
+        ("", "", "must not be empty"),
+    ] {
+        env.octok(&["repo", "set", "frontend", "--build-inputs", paths])
+            .assert()
+            .code(2)
+            .stderr(format!(
+                "error: invalid input path `{refused}` of repo `frontend`: {reason}\n"
+            ));
+    }
+    assert!(!env.read("projects/deeptree.yaml").contains("build_inputs"));
+}
+
+#[test]
+fn repo_set_settings_of_setup_and_build_cannot_be_for_one_branch() {
+    let env = Env::with_repos(&["frontend"]);
+
+    for args in [
+        &["--build", "npm run build"][..],
+        &["--no-build"],
+        &["--setup-inputs", "."],
+        &["--no-setup-inputs"],
+        &["--setup-check", "true"],
+        &["--no-setup-check"],
+        &["--build-inputs", "."],
+        &["--no-build-inputs"],
+        &["--build-check", "true"],
+        &["--no-build-check"],
+    ] {
+        let mut command = vec!["repo", "set", "frontend", "--run", "x"];
+        command.extend_from_slice(args);
+        command.extend_from_slice(&["--branch", "feat/login"]);
+        env.octok(&command)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(
+                "cannot be used with '--branch <BRANCH>'",
+            ));
+    }
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(
+        !yaml.contains("build") && !yaml.contains("workspaces"),
+        "{yaml}"
+    );
+}
+
+#[test]
 fn repo_set_with_a_branch_changes_the_run_command_of_that_workspace_only() {
     let env = Env::with_repos(&["frontend"]);
     env.octok(&[
@@ -4016,6 +4161,63 @@ fn up_starts_only_the_repos_it_is_given_after_their_setup() {
         .assert()
         .code(3)
         .stderr(predicate::str::contains("nope"));
+}
+
+#[test]
+fn up_build_and_up_setup_run_them_even_when_they_are_up_to_date() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--setup",
+        "echo installing",
+        "--build",
+        "echo building",
+        "--build-inputs",
+        ".",
+        "--run",
+        "echo hello",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    let all = "frontend | $ echo installing\nfrontend | installing\nfrontend | $ echo building\nfrontend | building\nfrontend | $ echo hello\nfrontend | hello\n";
+
+    assert_eq!(env.stdout(&["up", "--branch", "feat/login"]), all);
+    let skipped = env.stdout(&["up", "--branch", "feat/login"]);
+    assert_eq!(skipped, "frontend | $ echo hello\nfrontend | hello\n");
+    let built = env.stdout(&["up", "--build", "--branch", "feat/login"]);
+    assert_eq!(
+        built,
+        "frontend | $ echo building\nfrontend | building\nfrontend | $ echo hello\nfrontend | hello\n"
+    );
+    assert_eq!(
+        env.stdout(&["up", "--setup", "--branch", "feat/login"]),
+        all
+    );
+}
+
+#[test]
+fn up_build_without_a_build_command_starts_nothing() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["repo", "set", "frontend", "--run", "echo hello"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    env.octok(&["up", "--build", "--branch", "feat/login"])
+        .assert()
+        .code(3)
+        .stdout("")
+        .stderr(predicate::str::contains(
+            "octok repo set <repo> --build <command>",
+        ));
+    let (code, failure) = env.document(&["up", "--setup", "--branch", "feat/login", "--json"]);
+    assert_eq!(code, Some(3));
+    assert_eq!(failure["error"]["code"], "nothing_to_force");
+    assert_eq!(failure["error"]["step"], "setup");
+    assert_eq!(failure["error"]["workspace"], "feat-login");
 }
 
 #[test]

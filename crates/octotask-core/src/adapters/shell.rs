@@ -8,9 +8,9 @@ use std::time::Duration;
 use super::utils::{Place, run_checked, run_partial, spawn_piped};
 use crate::{Error, Location, Result};
 
-/// Runs the commands of a repo in the directory `$1`: the setup `$3` if it is due, then
-/// `$2`. It stops them when stdin closes: that is how octok asks for a stop, and what
-/// happens by itself when octok dies.
+/// Runs the commands of a repo in the directory `$1`: the setup `$4` and the build `$8` that
+/// are due, then `$2`. It stops them when stdin closes: that is how octok asks for a stop, and
+/// what happens by itself when octok dies.
 ///
 /// Stdin starts with the env of the commands, as `NAME=value` lines and an empty one: not argv.
 ///
@@ -24,15 +24,20 @@ use crate::{Error, Location, Result};
 /// `$scratch/group`, and `script` stays out of the stop: a signaled `script` kills its
 /// command without letting it finish, and prints about it.
 ///
-/// With `$4`, a number of seconds, octok also writes to stdin every few seconds, and that
+/// With `$3`, a number of seconds, octok also writes to stdin every few seconds, and that
 /// long a silence is a stop too: a connection that died without closing never closes stdin.
 ///
-/// The setup is due until it succeeds, and again when its text changes: the text of the
-/// last one that succeeded is kept in the git directory of the checkout.
+/// A step, setup or build, has its inputs, its check and whether it is forced in the three
+/// arguments after its command. It is due when forced, when it has no saved state or another
+/// one, or when its check fails; the build also after a setup that ran. The state of the last
+/// success is kept in the git directory of the checkout: the command, then with inputs the
+/// digest of the env and the inputs. Only git reads them, so a machine needs nothing else.
 ///
 /// The signals go to group `0`, the one of this shell: it must have a group of its own.
 const SUPERVISOR: &str = r#"
-dir=$1 run=$2 setup=$3 silence=$4
+dir=$1 run=$2 silence=$3
+setup=$4 setup_inputs=$5 setup_check=$6 setup_forced=$7
+build=$8 build_inputs=$9 build_check=${10} build_forced=${11}
 set --
 while IFS= read -r assignment && [ -n "$assignment" ]; do
     set -- "$@" "$assignment"
@@ -118,18 +123,19 @@ exec 3<&-
 
 # Runs the command `$1` at a terminal whose input stays open and empty: `script` of BSD
 # echoes `^D` when its input ends, and fails on a FIFO. `cat` ends with the writer of the
-# FIFO, once `script` has ended.
+# FIFO, once `script` has ended. `$2`, `$3` and `$4` are `$terminal`, `$scratch` and
+# `$at_terminal`, which an exported env value of the same name would replace.
 run_at_terminal() {
-    rm -f "$scratch/input"
-    mkfifo "$scratch/input" || exec sh -c "$1"
-    cat "$scratch/input" 2>/dev/null | {
-        exec 4>"$scratch/input"
-        export OCTOK_COMMAND="$1" OCTOK_GROUP="$scratch/group" OCTOK_STOPPED="$scratch/stopped"
+    rm -f "$3/input"
+    mkfifo "$3/input" || exec sh -c "$1"
+    cat "$3/input" 2>/dev/null | {
+        exec 4>"$3/input"
+        export OCTOK_COMMAND="$1" OCTOK_GROUP="$3/group" OCTOK_STOPPED="$3/stopped"
         export OCTOK_SHELL="${SHELL-}"
-        if [ "$terminal" = util-linux ]; then
-            SHELL=/bin/sh script -qec "$at_terminal" /dev/null 4>&-
+        if [ "$2" = util-linux ]; then
+            SHELL=/bin/sh script -qec "$4" /dev/null 4>&-
         else
-            script -q /dev/null sh -c "$at_terminal" 4>&-
+            script -q /dev/null sh -c "$4" 4>&-
         fi
     }
 }
@@ -137,17 +143,18 @@ run_at_terminal() {
 # Runs the command `$1` to its end, with the environment `$2...`, and leaves its exit status
 # in `$status`. A trapped signal ends `wait` early, with the command still running.
 # `dash` writes `Terminated` for a command that a signal ended: octok reports that itself.
-# Exported in a subshell, not given to `env`, whose argv `ps` shows; the command stays last.
+# Exported in a subshell, not given to `env`, whose argv `ps` shows; the command and the
+# variables read after the exports stay last, out of reach of an env name.
 supervised() {
     printf '$ %s\n' "$1"
     (
-        set -- "$@" "$1"
+        set -- "$@" "$1" "$terminal" "$scratch" "$at_terminal"
         shift
-        while [ "$#" -gt 1 ]; do
+        while [ "$#" -gt 4 ]; do
             export "$1"
             shift
         done
-        if [ -n "$terminal" ]; then run_at_terminal "$1"; else exec sh -c "$1"; fi
+        if [ -n "$2" ]; then run_at_terminal "$@"; else exec sh -c "$1"; fi
     ) </dev/null &
     command=$!
     wait "$command" 2>/dev/null
@@ -158,13 +165,79 @@ supervised() {
     done
 }
 
-status=0
-if [ -n "$setup" ]; then
-    marker=$(git rev-parse --git-dir)/octok-setup || exit
-    if [ "$(cat "$marker" 2>/dev/null)" != "$(printf '%s' "$setup")" ]; then
-        supervised "$setup" "$@"
-        [ "$status" -ne 0 ] || printf '%s\n' "$setup" >"$marker"
+# Prints the state of the step with the command `$1` and the inputs `$2`, in the env `$3...`.
+# Without inputs it is the command alone, as the state of setup always was. The env enters
+# only the digest, so no value is saved.
+step_state() {
+    printf '%s' "$1"
+    [ -n "$2" ] || return 0
+    inputs=$2
+    shift 2
+    printf '\n%s' "$(inputs_digest "$inputs" "$@")"
+}
+
+# Prints the digest of the env `$2...` and of the files under the paths `$1`, one per line:
+# those git tracks or does not ignore, and each path that is itself a file, ignored or not.
+# Nothing is written to git. A name that starts with `./` is never one that `--stdin-paths`
+# unquotes, and an unreadable file is left out because git would stop at it.
+inputs_digest() (
+    IFS='
+'
+    set -f
+    paths=$1
+    shift
+    files=$(
+        for path in $paths; do
+            git --literal-pathspecs ls-files -z -co --exclude-standard -- "$path" | tr '\0' '\n'
+            printf '%s\n' "$path"
+        done | LC_ALL=C sort -u | while IFS= read -r file; do
+            [ ! -f "$file" ] || [ ! -r "$file" ] || printf './%s\n' "$file"
+        done
+    )
+    {
+        printf '%s\n' "$@"
+        printf '%s\n' "$files"
+        [ -z "$files" ] || printf '%s\n' "$files" | git hash-object --no-filters --stdin-paths
+    } | git hash-object --stdin
+)
+
+# Whether a stop came. The mark is there before the signal, the trap may run only later.
+stop_came() {
+    [ -n "$stopping" ] || { [ -n "$terminal" ] && [ -e "$scratch/stopped" ]; }
+}
+
+# Runs the step whose state is kept in `$1` of the git directory, with the command `$2`, the
+# inputs `$3` and the check `$4`, when it is due or `$5` forces it. The env is `$6...`.
+# Leaves the exit status in `$status`, and sets `$step_ran` when the command ran. A command
+# that a stop ended has not finished, even with the status 0 that `next build` then has.
+run_step() {
+    [ -n "$2" ] || return 0
+    step_marker=$(git rev-parse --git-dir)/$1 || exit
+    step_command=$2 step_inputs=$3 step_check=$4 step_due=$5
+    shift 5
+    step_state=$(step_state "$step_command" "$step_inputs" "$@") || exit
+    if [ -z "$step_due" ] && [ "$(cat "$step_marker" 2>/dev/null)" != "$step_state" ]; then
+        step_due=1
     fi
+    if [ -z "$step_due" ] && [ -n "$step_check" ] && [ -z "$stopping" ]; then
+        supervised "$step_check" "$@"
+        [ -z "$stopping" ] || return 0
+        [ "$status" -eq 0 ] || step_due=1
+        status=0
+    fi
+    [ -n "$step_due" ] && [ -z "$stopping" ] || return 0
+    rm -f "$step_marker"
+    step_ran=1
+    supervised "$step_command" "$@"
+    [ "$status" -ne 0 ] || stop_came || printf '%s\n' "$step_state" >"$step_marker"
+}
+
+status=0
+step_ran=
+run_step octok-setup "$setup" "$setup_inputs" "$setup_check" "$setup_forced" "$@"
+[ -z "$step_ran" ] || build_forced=1
+if [ "$status" -eq 0 ] && [ -z "$stopping" ]; then
+    run_step octok-build "$build" "$build_inputs" "$build_check" "$build_forced" "$@"
 fi
 if [ "$status" -eq 0 ] && [ -z "$stopping" ]; then
     supervised "$run" "$@"
@@ -184,10 +257,22 @@ const SILENCE_LIMIT: &str = "30";
 /// The shell commands of one repo.
 pub(crate) struct Commands<'a> {
     pub(crate) run: &'a str,
-    /// Run before `run` until it succeeds once, and again when it changes.
-    pub(crate) setup: Option<&'a str>,
-    /// The environment of both, by name. No name or value holds a newline.
+    /// Run before `build` when it is due.
+    pub(crate) setup: Option<Step<'a>>,
+    /// Run before `run` when it is due.
+    pub(crate) build: Option<Step<'a>>,
+    /// The environment of every command, by name. No name or value holds a newline.
     pub(crate) env: Vec<(String, String)>,
+}
+
+/// A command that runs only when it is due: never run, forced, changed, or failing its check.
+pub(crate) struct Step<'a> {
+    pub(crate) command: &'a str,
+    /// Paths relative to the checkout whose content decides whether it is due, each on one line.
+    pub(crate) inputs: &'a [String],
+    /// Run when the step looks up to date: a failure makes it due.
+    pub(crate) check: Option<&'a str>,
+    pub(crate) forced: bool,
 }
 
 /// Shell commands left running on the machine of a location.
@@ -211,9 +296,13 @@ pub(crate) fn supervise(
 ) -> Result<Supervised> {
     let is_remote = location.host().is_some();
     let dir = dir.to_string_lossy();
-    let setup = commands.setup.unwrap_or_default();
     let silence = if is_remote { SILENCE_LIMIT } else { "" };
-    let args = ["-c", SUPERVISOR, "sh", &dir, commands.run, setup, silence];
+    let mut args = vec!["-c", SUPERVISOR, "sh", &dir, commands.run, silence];
+    let (setup, build) = (
+        step_args(commands.setup.as_ref()),
+        step_args(commands.build.as_ref()),
+    );
+    args.extend(setup.iter().chain(&build).map(String::as_str));
     let (mut process, output) = spawn_piped("sh", Place::machine(location), &args)?;
     let mut stdin = process.stdin.take().expect("stdin is piped");
     // A supervisor that died already closed its end: its exit is what octok then reports.
@@ -277,6 +366,19 @@ fn named(error: Error, name: &'static str) -> Error {
         },
         other => other,
     }
+}
+
+/// The command, inputs, check and `forced` of a step, as the supervisor reads them: empty if none.
+fn step_args(step: Option<&Step>) -> [String; 4] {
+    let Some(step) = step else {
+        return Default::default();
+    };
+    [
+        step.command.to_string(),
+        step.inputs.join("\n"),
+        step.check.unwrap_or_default().to_string(),
+        if step.forced { "1" } else { "" }.to_string(),
+    ]
 }
 
 /// The first lines the supervisor reads: `NAME=value` each, then an empty line.

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use octotask_core::start_workspace;
+use octotask_core::{Force, start_workspace};
 use serde_json::json;
 
 use crate::up::{Seen, WORKSPACE, checkout, workspace_with_commands};
@@ -24,7 +24,8 @@ fn api_with_logs(run: &str, logs: &[&str]) -> Fixture {
 
 /// Runs the workspace to the end and returns its run folder and what it reported.
 fn run(fx: &Fixture) -> (PathBuf, Seen) {
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
     let dir = running.logs().to_path_buf();
     let mut seen = Seen::default();
     running.wait(|event| seen.record(event));
@@ -206,7 +207,8 @@ fn files_are_copied_while_the_repo_still_runs() {
         "mkdir -p logs && echo early > logs/a.log && sleep 300",
         &["logs"],
     );
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
     let copied = files(running.logs()).join("logs/a.log");
     let stopper = running.stopper();
 
@@ -231,7 +233,8 @@ fn a_copy_that_fails_warns_once_and_changes_nothing() {
         "mkdir -p logs && echo call > logs/a.log; until [ -e go ]; do sleep 0.1; done; exit 3",
         &["logs"],
     );
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
     fs::write(files(running.logs()), "not a folder").unwrap();
     fs::write(checkout(&fx, "api").join("go"), "").unwrap();
     let mut seen = Seen::default();

@@ -5,6 +5,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 ## How to use it
 
 1. Give each repository a **run command**, and a **setup command** if a checkout needs one before its first run: `octok repo set <repo> --run 'npm run dev' --setup 'npm ci'`.
+   A repository that builds gets a **build command**, with the paths it depends on and a check of its output, so that it runs only when they change: `--build 'npm run build' --build-inputs .,.env --build-check 'test -f .next/BUILD_ID'`.
 2. Write the values the repositories share once as **env values**: `octok repo set backend --env PORT=9005`.
    Another repository reads them with a template: `--env 'API_URL=http://localhost:{{ repos.backend.env.PORT }}'`.
    For a port that two workspaces running at once would share, declare it once with [`octok project set --port backend=9005,9100-9110`](project.md) and read it as `{{ ports.backend }}`: `octok up` chooses a free one.
@@ -12,6 +13,7 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 4. Start the workspace with `octok up`, from any folder inside it, or with `octok up --branch <branch>` from anywhere.
    In WezTerm and Ghostty each repository opens in a pane of its own, on the right.
 5. Stop everything with `Ctrl-C`, on every machine.
+   Run a setup or a build again, even when nothing changed, with `octok up --setup` or `octok up --build`.
 6. See how each repository ended, and what it printed, with [`octok logs`](logs.md).
 
 ## Options
@@ -19,12 +21,18 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 | Command | What it does |
 |---|---|
 | `octok repo set <repo> --run <command>` | Sets the run command. `--no-run` removes it. |
-| `octok repo set <repo> --setup <command>` | Sets the setup command. `--no-setup` removes it. |
+| `octok repo set <repo> --setup <command>` | Sets the setup command. `--no-setup` removes it, with its inputs and its check. |
+| `octok repo set <repo> --build <command>` | Sets the build command, run after the setup and before the run command. `--no-build` removes it, with its inputs and its check. |
+| `octok repo set <repo> --setup-inputs <path>,...` | Sets the paths whose content decides whether the setup is due, replacing the ones set before. `--no-setup-inputs` removes them. |
+| `octok repo set <repo> --build-inputs <path>,...` | The same for the build. `--no-build-inputs` removes them. |
+| `octok repo set <repo> --setup-check <command>` | Sets a command that runs when the setup looks up to date: a non-zero exit makes it due. `--no-setup-check` removes it. |
+| `octok repo set <repo> --build-check <command>` | The same for the build. `--no-build-check` removes it. |
 | `octok repo set <repo> --env <name>=<value>` | Sets an env value. `--no-env <name>` removes it. |
 | `octok repo set <repo> --log <path>` | Declares a log path: see [Repositories](repo.md). |
 | `... --branch <branch>` | Applies `--run`, `--no-run`, `--env` or `--no-env` to the workspace of that branch only, even before it exists. |
 | `octok up [<repo>...] [-b <branch>]` | Starts the named repositories, or every one with a run command. |
 | `octok up --inline` | Shows the output of every repository in one stream, also in WezTerm and Ghostty. |
+| `octok up --setup`, `octok up --build` | Runs the setup, or the build, of the started repositories even when it is up to date. |
 
 ## Rules
 
@@ -36,8 +44,25 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 - **Templates:** `{{ repos.<repo>.env.<name> }}`, `{{ ports.<name> }}`, `{{ project.name }}`, `{{ workspace.name }}` and `{{ workspace.slug }}`, the name in lowercase with every other character replaced by `-` (`feat/Cart.v2` gives `feat-cart-v2`).
   An unknown variable is refused by `octok repo set`, and a value not defined in the workspace or read in a loop by `octok up`.
 - **Nothing starts unless all can:** a named repository without a run command, a missing checkout or an undefined value stops `octok up` before anything starts.
-- **Setup** runs before the run command until it succeeds once in a checkout, and again when its text changes.
-  A failed setup skips that repository only.
+- **Order:** each repository runs its setup, then its build, then its run command, in its checkout.
+  A setup or a build that fails ends that repository only, nothing after it starts, and the next `octok up` tries it again, also after a `Ctrl-C` that stopped it.
+- **When a setup or a build runs:** it is due in the first of these cases that holds, and skipped otherwise, without printing a line.
+  1. `--setup` or `--build` forces it.
+  2. For the build: the setup ran in this start.
+  3. For the build: it has neither inputs nor a check, so it runs at every start.
+  4. Its state differs from the one of its last success in this checkout, or it never succeeded.
+  5. Its check exits with a status other than 0.
+- **State:** the text of the command, and, when the step has inputs, the env values and the content of the inputs.
+  It is saved in the git directory of the checkout, the env values and the inputs only as a digest.
+  A setup without inputs or a check runs until it succeeds once in a checkout, and again when its text changes.
+- **Inputs:** under each path, the files git tracks or does not ignore, plus each path that is itself a file even when ignored, such as `.env`.
+  `.` is the whole checkout, and a path that does not exist adds nothing.
+  Neither do an ignored folder and a git submodule: a change there needs `octok up --build`, or a check.
+  A path is relative to the checkout, without a `..` part or a `,`, on one line.
+  A build that writes inside its inputs needs git to ignore what it writes, as Next.js does with `.next`, or every build changes the inputs.
+- **Check:** it runs only when the step looks up to date, with a `$` line and its output, and only an exit status other than 0 makes the step due.
+  It sees what the inputs cannot, such as a build output deleted by hand.
+- **Another machine** needs only `sh` and `git` to decide whether a step is due.
 - **Colors:** each command runs at a terminal of its own, 80 columns wide, that gets no input, so a program that colors only a terminal keeps its colors.
   `TERM` is `xterm-256color` when it is unset or `dumb`.
   The panes and a terminal show the colors; `--json`, `timeline.log` and a stdout that is not a terminal get the lines without them.
@@ -70,9 +95,9 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 | Exit code | When |
 |---|---|
 | 0 | Every repository ended with status 0. |
-| 1 | A repository ended with another status, or a setup failed. |
+| 1 | A repository ended with another status, or a setup or a build failed. |
 | 2 | Not inside a workspace and no `--branch`. |
-| 3 | Refused before the start: unknown repository or workspace, no run command, undefined value. |
+| 3 | Refused before the start: unknown repository or workspace, no run command, undefined value, or `--setup` or `--build` with no started repository that has that command. |
 | 5 | Refused before the start: no allowed port is free. |
 | 7 | Refused before the start: `rsync` is not installed while a repository has log paths, or another machine cannot be reached. |
 | 130 | Stopped with `Ctrl-C`, `SIGTERM` or `SIGHUP`. |
@@ -188,6 +213,58 @@ The two repositories have their own panes, and the pane `octok up` runs in shows
 +---------------------------+------------------------------------------+
 ```
 
+## Example: skip a build when nothing changed
+
+The frontend builds like a Next.js app, which ignores its output `.next` and reads `.env`; `echo` and `touch` stand in for `npm`:
+
+```console
+$ cd "$OCTOTASK_HOME/workspaces/shop/feat-cart/shop-frontend"
+$ echo .next > .gitignore
+$ octok repo set frontend --setup 'echo installed' --setup-inputs package.json --build 'mkdir -p .next && touch .next/BUILD_ID' --build-inputs .,.env --build-check 'test -f .next/BUILD_ID' --run 'echo ready'
+updated `shop-frontend (frontend)` in shop
+$ octok up frontend
+logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
+frontend | $ echo installed
+frontend | installed
+frontend | $ mkdir -p .next && touch .next/BUILD_ID
+frontend | $ echo ready
+frontend | ready
+frontend | ended (exit status: 0)
+$ octok up frontend
+logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
+frontend | $ test -f .next/BUILD_ID
+frontend | $ echo ready
+frontend | ready
+frontend | ended (exit status: 0)
+```
+
+The second start skips the setup and the build: their inputs did not change, and the check passes.
+A change to `.env` makes the build due, a deleted `.next` fails the check, and `--build` forces it:
+
+```console
+$ echo 'NEXT_PUBLIC_API_URL=http://localhost:9006' > .env
+$ octok up frontend
+logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
+frontend | $ mkdir -p .next && touch .next/BUILD_ID
+frontend | $ echo ready
+frontend | ready
+frontend | ended (exit status: 0)
+$ rm -r .next
+$ octok up frontend
+logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
+frontend | $ test -f .next/BUILD_ID
+frontend | $ mkdir -p .next && touch .next/BUILD_ID
+frontend | $ echo ready
+frontend | ready
+frontend | ended (exit status: 0)
+$ octok up frontend --build
+logs: /Users/you/.octotask/logs/shop/feat-cart/[..]
+frontend | $ mkdir -p .next && touch .next/BUILD_ID
+frontend | $ echo ready
+frontend | ready
+frontend | ended (exit status: 0)
+```
+
 ## Example: what is refused
 
 ```console
@@ -200,6 +277,10 @@ $ octok repo set backend --no-run --branch feat/cart
 updated `shop-backend` in workspace `feat-cart` of shop
 $ octok up backend
 error: repo `shop-backend` has no `run` command: set one with `octok repo set shop-backend --run <command>`
+$ octok repo set frontend --no-build
+updated `shop-frontend (frontend)` in shop
+$ octok up --build
+error: no repo to start in workspace `feat-cart` has a `build` command for `--build`: set one with `octok repo set <repo> --build <command>`
 $ octok repo set frontend --no-run
 updated `shop-frontend (frontend)` in shop
 $ octok up

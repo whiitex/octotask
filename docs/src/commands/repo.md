@@ -28,8 +28,13 @@ A `<repo>` is a key or an alias.
 | `--location <location>`, `--no-location` | Puts the clone and the checkouts on another [machine](locations.md), or goes back to the location of the project. |
 | `--url <url>` | Changes the URL and fetches the clone from it. |
 | `--setup <command>`, `--no-setup` | Sets or removes the command that prepares a checkout. See [Running](up.md). |
+| `--build <command>`, `--no-build` | Sets or removes the command that builds the repository after the setup. |
+| `--setup-inputs <path>,...`, `--no-setup-inputs` | Sets or removes the paths, relative to the checkout, whose content decides whether the setup is due. |
+| `--build-inputs <path>,...`, `--no-build-inputs` | The same for the build. |
+| `--setup-check <command>`, `--no-setup-check` | Sets or removes the command whose failure makes an up to date setup due. |
+| `--build-check <command>`, `--no-build-check` | The same for the build. |
 | `--run <command>`, `--no-run` | Sets or removes the command that starts the repository. |
-| `--env <name>=<value>`, `--no-env <name>` | Sets or removes an env value of the setup and run commands. Both can be repeated. |
+| `--env <name>=<value>`, `--no-env <name>` | Sets or removes an env value of the setup, build, check and run commands. Both can be repeated. |
 | `--log <path>`, `--no-log <path>` | Adds or removes a file or folder of [log files](logs.md#rules) that `octok up` copies, relative to the checkout. Both can be repeated. |
 | `--branch <branch>` | With `--run`, `--no-run`, `--env` and `--no-env` only: changes them in the workspace of that branch alone. |
 
@@ -66,6 +71,8 @@ A `<repo>` is a key or an alias.
   A log path follows the rules of [allowed values](../reference/configuration.md#allowed-values), and one both added and removed is refused.
   A trailing `/` is dropped, so `--log logs/` saves `logs`, and `logs/` and `logs` are one path.
   Adding a log path twice keeps it once, and removing one that is not there is not an error.
+- **Inputs and checks:** `--setup-inputs` and `--build-inputs` replace the whole list, and an input path follows the rules of a log path, without a `,`.
+  Inputs or a check need their command, so `--no-setup` and `--no-build` remove them too.
   It prints ``updated `<repo>` in <project>`` with the new alias, or ``updated `<repo>` in workspace `<workspace>` of <project>`` with `--branch`.
   A change of base, URL or location fetches the clone first, and if that fails nothing changes.
 - **Moving** deletes the clone on the old machine, with its saved [dev changes](dev.md), and clones it again on the new one.
@@ -75,7 +82,7 @@ A `<repo>` is a key or an alias.
 
 | Exit code | When |
 |---|---|
-| 2 | An invalid URL, a URL that gives no key, an invalid log path, or an option with its `--no-` form. |
+| 2 | An invalid URL, a URL that gives no key, an invalid log or input path, inputs or a check without their command, or an option with its `--no-` form. |
 | 3 | A `<repo>` that is not registered, or a base branch the remote lacks. |
 | 5 | A key or an alias already used, or `set --location` or `rm` while a workspace has a checkout. |
 
@@ -184,6 +191,10 @@ $ octok repo set shop-agent --log ../logs
 error: invalid log path `../logs` of repo `shop-agent`: must not contain `..`
 $ octok repo set shop-agent --log logs/ --no-log logs
 error: invalid log path `logs` of repo `shop-agent`: is both added and removed
+$ octok repo set shop-agent --build-check 'test -f dist/index.js'
+error: repo `shop-agent` has `build_check` but no `build` command: set one with `octok repo set shop-agent --build <command>`
+$ octok repo set shop-agent --build 'make' --build-inputs src,../shared
+error: invalid input path `../shared` of repo `shop-agent`: must not contain `..`
 ```
 
 ## Example: see a repository
@@ -217,5 +228,5 @@ removed `shop-backend` from shop
 
 - [Projects](project.md) for the default base branch and location.
 - [Workspaces](workspaces.md) for the checkouts of a repository.
-- [Running](up.md) for the `setup` and `run` commands.
+- [Running](up.md) for the `setup`, `build` and `run` commands.
 - [Configuration files](../reference/configuration.md) for how a repository is stored.

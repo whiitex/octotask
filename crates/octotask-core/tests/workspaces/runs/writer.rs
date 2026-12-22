@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use octotask_core::{Outcome, RunState, UpEvent, find_run, start_workspace};
+use octotask_core::{Force, Outcome, RunState, UpEvent, find_run, start_workspace};
 use serde_json::Value;
 
 use super::{
@@ -22,7 +22,8 @@ fn a_run_says_the_port_in_the_env_of_each_repo() {
     set_env(&fx, "api", &[("PORT", "9005")]);
     set_env(&fx, "web", &[("PORT", "not a port")]);
 
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
     let summary = run_json(running.logs());
     running.wait(|_| {});
 
@@ -40,7 +41,8 @@ fn a_run_writes_what_each_repo_printed_and_how_it_ended() {
         ("web", Some("echo hi")),
     ]);
 
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
     let run = running.logs().to_path_buf();
     running.wait(|_| {});
 
@@ -140,7 +142,8 @@ fn only_the_ten_most_recent_runs_are_kept() {
 #[test]
 fn a_live_run_is_never_deleted() {
     let fx = workspace_with_commands(&[("api", Some("echo hi"))]);
-    let live = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let live =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
     let live_run = live.logs().to_path_buf();
 
     for _ in 0..11 {
@@ -163,7 +166,7 @@ fn an_old_run_that_cannot_be_deleted_does_not_stop_the_next_start() {
     let locked = workspace_logs(&fx).join(&started[0]).join("repos/api");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
 
-    let result = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]);
+    let result = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default());
 
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     result.unwrap().wait(|_| {});
@@ -175,7 +178,7 @@ fn a_log_folder_that_cannot_be_created_starts_nothing() {
     let fx = workspace_with_commands(&[("api", Some("touch started"))]);
     fs::write(fx.home_dir().join("logs"), "not a folder").unwrap();
 
-    let result = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]);
+    let result = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default());
 
     assert!(result.is_err());
     std::thread::sleep(std::time::Duration::from_millis(200));
@@ -188,7 +191,8 @@ fn a_run_folder_deleted_meanwhile_gives_one_warning() {
         ("api", Some(SLEEP_IN_BACKGROUND)),
         ("web", Some("sleep 300")),
     ]);
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
     let run = running.logs().to_path_buf();
     let stopper = running.stopper();
     let mut seen = Seen::default();
@@ -212,7 +216,8 @@ fn a_run_goes_on_being_written_after_a_failed_write() {
         ("api", Some(SLEEP_IN_BACKGROUND)),
         ("web", Some("sleep 300")),
     ]);
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
     let run = running.logs().to_path_buf();
     let stopper = running.stopper();
     let mut seen = Seen::default();

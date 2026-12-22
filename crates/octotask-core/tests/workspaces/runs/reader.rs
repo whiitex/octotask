@@ -1,6 +1,6 @@
 use std::fs;
 
-use octotask_core::{Error, Outcome, RunState, find_run, start_workspace};
+use octotask_core::{Error, Force, Outcome, RunState, find_run, start_workspace};
 
 use super::{last_run, one_run, one_run_of, run_json, workspace_logs};
 use crate::up::{WORKSPACE, workspace_with_commands};
@@ -29,7 +29,8 @@ fn the_last_run_is_found_with_its_state() {
 #[test]
 fn a_run_in_progress_is_running_and_a_killed_one_is_interrupted() {
     let fx = workspace_with_commands(&[("api", Some("sleep 300"))]);
-    let running = start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[]).unwrap();
+    let running =
+        start_workspace(&fx.home(), &fx.project(), WORKSPACE, &[], Force::default()).unwrap();
 
     let live = find_run(&fx.home(), &fx.project(), WORKSPACE, None, None).unwrap();
     assert_eq!(live.state, RunState::Running);

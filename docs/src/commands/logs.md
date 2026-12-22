@@ -47,7 +47,7 @@ How `octok logs` shows how each repository ended in a run of `octok up`, and wha
   `running` is a repository of a run still going, and `interrupted` one that had not ended when `octok up` itself was killed.
 - **One repository:** `octok logs <repo>` reads the last run that started that repository, even if a later run did not.
   With `--run <id>`, that run must have started it.
-- **Never saved:** env values, and the text of the `setup` and `run` commands outside the `$` lines of `terminal.log` and `timeline.log`.
+- **Never saved:** env values, and the text of the commands (`setup`, `build`, the checks and `run`) outside the `$` lines of `terminal.log` and `timeline.log`.
   `run.json` and the document of `octok logs` hold neither, except the port in the env value `PORT`, and never a log.
 - **Secrets:** a log, or a copied log file, holds whatever a command printed or wrote, secrets included.
   It stays on this machine, outside the checkouts.

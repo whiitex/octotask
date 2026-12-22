@@ -14,7 +14,7 @@ Every command of `octok` accepts `--json`, before or after the command.
 - **No questions:** `octok` never asks, even at a terminal, and `ssh` runs with `BatchMode=yes`.
   A setting left out takes its default.
 - **Failures are documents too:** an `error` document on stdout, and an exit code other than 0.
-- **No secrets:** untracked files are only named, and no document about a repository holds its `run` or `setup` command.
+- **No secrets:** untracked files are only named, and no document about a repository holds its commands: `setup`, `build`, the checks and `run`.
   `octok up` shows them only in the lines it prints before running each one, which [its logs](../commands/logs.md) keep.
 - **`--help`, `--version` and `octok help`** print text; `octok help` does not take `--json`.
 
@@ -68,6 +68,8 @@ The same with and without `--json`.
 | `invalid_env` | 2 | `repo`, `name`, `reason` |
 | `invalid_ports` | 2 | `name`, `reason` |
 | `invalid_log_path` | 2 | `repo`, `path`, `reason` |
+| `invalid_input_path` | 2 | `repo`, `path`, `reason` |
+| `missing_command` | 2 | `repo`, `setting` such as `build_check`, `command` (`setup` or `build`) |
 | `env_cycle` | 2 | `chain` |
 | `invalid_url` | 2 | `url` |
 | `no_repo_key` | 2 | `url` |
@@ -86,6 +88,7 @@ The same with and without `--json`.
 | `workspace_not_found` | 3 | `workspace` |
 | `nothing_to_run` | 3 | `workspace` |
 | `no_run_command` | 3 | `repo` |
+| `nothing_to_force` | 3 | `workspace`, `step` (`setup` or `build`) |
 | `no_worktree` | 3 | `repo`, `workspace` |
 | `no_runs` | 3 | `workspace`, `repo` |
 | `run_not_found` | 3 | `workspace`, `run`, `repo` |
@@ -236,7 +239,7 @@ The same with and without `--json`.
 - `base` is the base branch in effect: the one of the repository, else the one of the project.
 - `logs` lists the paths of the [log files](../commands/logs.md#rules) of the repository, `[]` when it has none.
 - `octok repo set --branch <branch>` adds `workspace`, the workspace whose settings changed.
-- The run and setup commands are not in the document, so a change to them does not show.
+- The commands, their inputs and their checks are not in the document, so a change to them does not show.
 
 ### `octok project show`
 
@@ -291,7 +294,8 @@ One document per line, until every repository has ended.
 - **`code`** of `exited` is the exit code of the command; a command a signal ended has 128 plus the signal number, 143 after a stop.
 - **`signal`** is `null`, except when the shell running the commands was killed itself: `code` is then `null`, and `signal` is 9 for commands still running 10 seconds after a stop.
 - **`outcome`** of `exited` is `succeeded` (status 0), `failed` (another status), `stopped` (ended after a stop) or `killed` (still running 10 seconds after a stop).
-- **A failed setup** ends its repository: `exited` has its code, and the run command does not start.
+- **A failed setup or build** ends its repository: `exited` has its code, and nothing after it starts.
+  A skipped setup or build prints no line of its own, and a check that runs prints its `$` line like any command.
 - **A failure before anything starts** prints one failure document instead.
 
 ### `octok status --services`
