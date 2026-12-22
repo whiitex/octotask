@@ -27,9 +27,8 @@ For pull requests, see [Pull request review](pr-review.md).
 ## Rules
 
 - **Layout:** each checkout is a `git worktree` of the cache, in `~/.octotask/workspaces/<project>/<workspace>/<repo>`, so a workspace is instant and several can be open at once.
-- **Name:** the branch with every `/` replaced by `-`, as [`octok status`](status.md) shows it: `feat/cart` lives in `feat-cart`.
-  Commands take the branch.
-  Two branches with the same name, such as `feat/cart` and `feat-cart`, cannot both have a workspace.
+- **Name:** commands take and show the branch, and the folder is the branch with every `/` replaced by `-`: `feat/cart` lives in `feat-cart`.
+  Two branches with the same folder, such as `feat/cart` and `feat-cart`, cannot both have a workspace.
 - **Output:** the path goes to stdout, as `<host>:<path>` when the workspace has no folder here, and the rest to stderr.
   On stderr, `created workspace` or `completed workspace` comes first, then the repositories under `branch from the remote`, `new branch from the base` or `branch restored from the cache`.
   When every checkout is new from the base only the first line is printed, and nothing for a complete workspace.
@@ -78,7 +77,7 @@ added `shop-frontend (frontend)` to shop: git@github.com:acme/shop-frontend.git
 $ octok repo add git@github.com:acme/shop-backend.git --alias backend
 added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
 $ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 $ ls
 shop-backend
 shop-frontend
@@ -89,14 +88,14 @@ $ git log --oneline -1
 de08597 Fix order totals
 ```
 
-`feat-cart` belongs to `feat/cart`, and a rerun of `branch` is refused:
+The folder `feat-cart` belongs to `feat/cart`, and a rerun of `branch` is refused:
 
 ```console
 $ octok branch feat-cart
 error: workspace `feat-cart` is the one of the branch `feat/cart`, whose name gives the same folder
 remove it with `octok rm feat/cart`, or use another branch name
 $ octok branch feat/cart
-error: workspace `feat-cart` already exists at /Users/you/.octotask/workspaces/shop/feat-cart
+error: workspace `feat/cart` already exists at /Users/you/.octotask/workspaces/shop/feat-cart
 ```
 
 ## Example: publish the branch
@@ -125,7 +124,7 @@ check it out with `octok checkout feat/login`, or choose another name
 $ octok repo add git@github.com:acme/shop-agent.git --alias agent
 added `shop-agent (agent)` to shop: git@github.com:acme/shop-agent.git
 $ cd "$(octok checkout feat/login)"
-created workspace `feat-login` in shop
+created workspace `feat/login` in shop
   branch from the remote: shop-frontend, shop-backend
   new branch from the base: shop-agent
 $ cd shop-frontend
@@ -146,7 +145,7 @@ error: no repo has a branch `feat/nothing` on its remote: create it with `octok 
 
 ```console
 $ cd "$(octok checkout feat/cart)"
-completed workspace `feat-cart` in shop
+completed workspace `feat/cart` in shop
   new branch from the base: shop-agent
 $ ls
 shop-agent
@@ -159,21 +158,21 @@ $ cd "$(octok checkout feat/cart)"
 
 ```console
 $ cd "$(octok branch feat/search)/shop-backend"
-created workspace `feat-search` in shop
+created workspace `feat/search` in shop
 $ echo 'print(1)' > scratch.py
 $ git add scratch.py
 $ git commit --quiet --message 'Add scratch'
 $ echo 'x = 1' > draft.py
 $ echo notes > ../notes.txt
 $ octok rm feat/search
-error: workspace `feat-search` has work that would be lost:
+error: workspace `feat/search` has work that would be lost:
   shop-backend: uncommitted changes
   shop-backend: 1 unpushed commit on `feat/search`
   other files in the workspace: notes.txt
 remove it anyway with `octok rm --force <branch>`
 $ cd "$HOME"
 $ octok rm feat/search --force
-removed workspace `feat-search` from shop
+removed workspace `feat/search` from shop
 ```
 
 ```console

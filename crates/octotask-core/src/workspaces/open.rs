@@ -15,11 +15,11 @@ pub struct Opened {
 pub fn open_workspace(
     home: &Home,
     project: &Project,
-    workspace: &str,
+    branch: &str,
     editor: Editor,
     repos: &[&str],
 ) -> Result<Vec<RepoResult<Opened>>> {
-    let to_open = repos_to_open(home, project, workspace, repos)?;
+    let to_open = repos_to_open(home, project, branch, repos)?;
     let mut report = Vec::new();
     for member in to_open {
         let opened = editor.open(&member.location, &member.worktree);
@@ -40,14 +40,14 @@ pub fn open_workspace(
 fn repos_to_open<'a>(
     home: &Home,
     project: &'a Project,
-    workspace: &str,
+    branch: &str,
     repos: &[&str],
 ) -> Result<Vec<Member<'a>>> {
-    let members = members_of_existing(home, project, workspace)?;
+    let members = members_of_existing(home, project, branch)?;
     let chosen = chosen_keys(project, repos)?;
     let to_open = only_chosen(members, chosen.as_deref());
     for member in &to_open {
-        member.require_worktree(workspace)?;
+        member.require_worktree(branch)?;
     }
     Ok(to_open)
 }

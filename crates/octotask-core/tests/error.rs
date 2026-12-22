@@ -25,6 +25,19 @@ fn an_error_is_a_document_with_its_code_its_message_and_what_it_carries() {
 }
 
 #[test]
+fn an_error_says_the_branch_of_a_workspace_and_carries_its_name() {
+    let error = Error::ProjectInUse {
+        project: "deeptree".to_string(),
+        workspaces: vec!["feat/login".to_string()],
+    };
+
+    let document = serde_json::to_value(&error).unwrap();
+
+    assert!(error.to_string().contains("workspaces: feat/login\n"));
+    assert_eq!(document["workspaces"], json!(["feat-login"]));
+}
+
+#[test]
 fn an_error_with_one_value_names_it() {
     let error = Error::RepoNotFound("backend".to_string());
 
@@ -145,6 +158,67 @@ fn an_unusable_log_path_names_the_repo_the_path_and_the_reason() {
             "repo": "backend",
             "path": "/var/log",
             "reason": "must be relative to the checkout",
+        })
+    );
+}
+
+#[test]
+fn an_unusable_input_path_names_the_repo_the_path_and_the_reason() {
+    let error = Error::InvalidInputPath {
+        repo: "frontend".to_string(),
+        path: "a,b".to_string(),
+        reason: "must not contain `,`",
+    };
+
+    assert_eq!(error.kind(), ErrorKind::Usage);
+    assert_eq!(
+        serde_json::to_value(&error).unwrap(),
+        json!({
+            "code": "invalid_input_path",
+            "message": "invalid input path `a,b` of repo `frontend`: must not contain `,`",
+            "repo": "frontend",
+            "path": "a,b",
+            "reason": "must not contain `,`",
+        })
+    );
+}
+
+#[test]
+fn a_setting_without_its_command_names_the_repo_the_setting_and_the_command() {
+    let error = Error::MissingCommand {
+        repo: "frontend".to_string(),
+        setting: "build_inputs",
+        command: "build",
+    };
+
+    assert_eq!(error.kind(), ErrorKind::Usage);
+    assert_eq!(
+        serde_json::to_value(&error).unwrap(),
+        json!({
+            "code": "missing_command",
+            "message": "repo `frontend` has `build_inputs` but no `build` command: set one with `octok repo set frontend --build <command>`",
+            "repo": "frontend",
+            "setting": "build_inputs",
+            "command": "build",
+        })
+    );
+}
+
+#[test]
+fn forcing_a_step_no_repo_has_names_the_workspace_and_the_step() {
+    let error = Error::NothingToForce {
+        workspace: "feat-login".to_string(),
+        step: "build",
+    };
+
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(
+        serde_json::to_value(&error).unwrap(),
+        json!({
+            "code": "nothing_to_force",
+            "message": "no repo to start in workspace `feat-login` has a `build` command for `--build`: set one with `octok repo set <repo> --build <command>`",
+            "workspace": "feat-login",
+            "step": "build",
         })
     );
 }

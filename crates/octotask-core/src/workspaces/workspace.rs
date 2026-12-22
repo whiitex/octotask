@@ -47,6 +47,17 @@ pub struct WorkspaceStatus {
     pub checkouts: Vec<Checkout>,
 }
 
+impl WorkspaceStatus {
+    /// The branch that names the workspace, if it is saved or some checkout is on it.
+    pub fn own_branch(&self) -> Option<&str> {
+        let checked_out = self.checkouts.iter().map(|checkout| &checkout.branch);
+        std::iter::once(&self.branch)
+            .chain(checked_out)
+            .filter_map(Option::as_deref)
+            .find(|branch| workspace_name(branch) == self.name)
+    }
+}
+
 /// One repo's worktree inside a workspace.
 #[derive(Debug, Serialize)]
 pub struct Checkout {
@@ -313,7 +324,7 @@ fn open_workspace(
         let project = registry.load_project(project_name)?;
         return add_worktrees_of_project(home, &project, branch, wanted, allow_stale_dev);
     }
-    let (project, newly_placed) = place_workspace(registry, project_name, &name, placement)?;
+    let (project, newly_placed) = place_workspace(registry, project_name, branch, placement)?;
     add_worktrees_of_project(home, &project, branch, wanted, allow_stale_dev).inspect_err(|_| {
         if newly_placed {
             let _ = forget_placement(registry, &project, &name);
@@ -325,9 +336,10 @@ fn open_workspace(
 fn place_workspace(
     registry: &Registry,
     project_name: &str,
-    name: &str,
+    branch: &str,
     placement: &Placement,
 ) -> Result<(Project, bool)> {
+    let name = &workspace_name(branch);
     let project = registry.load_project(project_name)?;
     let mut placed = project.clone();
     apply_placement(&mut placed, name, placement)?;
@@ -344,7 +356,7 @@ fn place_workspace(
             return Ok((project, false));
         }
         return Err(Error::WorkspaceExists {
-            name: name.to_string(),
+            name: branch.to_string(),
             path: shown_path(&folders),
         });
     }
@@ -427,14 +439,14 @@ fn save_review(
             .filter_map(|key| Some(format!("{key}={}", saved.get(key)?)))
             .collect();
         return Err(Error::ReviewsOtherBranches {
-            name: name.to_string(),
+            name: saved_branch.to_string(),
             reviewed,
         });
     }
     let folders = workspace_folders(registry.home(), project, name);
     if any_exists(&folders)? {
         return Err(Error::WorkspaceExists {
-            name: name.to_string(),
+            name: branch.to_string(),
             path: shown_path(&folders),
         });
     }
@@ -482,7 +494,10 @@ fn add_worktrees_of_project(
     }
     if all_have_worktrees(&members)? {
         return match wanted {
-            Wanted::NewBranch => Err(Error::WorkspaceExists { name, path }),
+            Wanted::NewBranch => Err(Error::WorkspaceExists {
+                name: branch.to_string(),
+                path,
+            }),
             Wanted::ExistingBranch | Wanted::Review(_) => {
                 Ok(new_workspace(path, keep_all(branch, &members)))
             }
@@ -537,7 +552,10 @@ fn remove_worktrees_of_project(
     if !force {
         let reasons = work_at_risk(project, &folders, &removals)?;
         if !reasons.is_empty() {
-            return Err(Error::WorkspaceHasWork { name, reasons });
+            return Err(Error::WorkspaceHasWork {
+                name: branch.to_string(),
+                reasons,
+            });
         }
     }
     folders
@@ -549,6 +567,35 @@ fn remove_worktrees_of_project(
 /// Directory name of the workspace for `branch`: `feat/login` gives `feat-login`.
 pub fn workspace_name(branch: &str) -> String {
     branch.replace('/', "-")
+}
+
+/// The branch to show for the workspace that `given`, its branch or its name, stands for:
+/// the one saved for a review, else the one of `checked_out` that names it, else `given`.
+pub(super) fn shown_branch(
+    project: Option<&Project>,
+    given: &str,
+    checked_out: impl IntoIterator<Item = String>,
+) -> String {
+    let name = workspace_name(given);
+    if let Some((saved_branch, _)) = project.and_then(|project| project.review(&name)) {
+        return saved_branch.to_string();
+    }
+    checked_out
+        .into_iter()
+        .find(|branch| workspace_name(branch) == name)
+        .unwrap_or_else(|| given.to_string())
+}
+
+/// The branches to show for the workspaces with these `names`, read from their checkouts.
+pub(super) fn shown_branches(home: &Home, project: &Project, names: &[String]) -> Vec<String> {
+    let shown = |name: &String| {
+        let members = members(home, project, name);
+        let checked_out = members
+            .iter()
+            .filter_map(|member| member.git().current_branch().ok().flatten());
+        shown_branch(Some(project), name, checked_out)
+    };
+    names.iter().map(shown).collect()
 }
 
 /// Directory of the existing workspace for `branch`.
@@ -578,9 +625,9 @@ pub fn locate_workspace(home: &Home, dir: &Path) -> Option<(String, String)> {
 pub fn pull_workspace(
     home: &Home,
     project: &Project,
-    workspace: &str,
+    branch: &str,
 ) -> Result<Vec<RepoResult<PullOutcome>>> {
-    let report = members_of_existing(home, project, workspace)?
+    let report = members_of_existing(home, project, branch)?
         .iter()
         .map(|member| RepoResult {
             key: member.key.to_string(),
@@ -668,14 +715,14 @@ impl Member<'_> {
         Files::new(&self.location).is_dir(&self.worktree)
     }
 
-    /// Fails with `NoWorktree` when the repo has no worktree in `workspace`.
-    pub(super) fn require_worktree(&self, workspace: &str) -> Result<()> {
+    /// Fails with `NoWorktree` when the repo has no worktree in the workspace of `branch`.
+    pub(super) fn require_worktree(&self, branch: &str) -> Result<()> {
         if self.has_worktree()? {
             return Ok(());
         }
         Err(Error::NoWorktree {
             repo: self.key.to_string(),
-            workspace: workspace.to_string(),
+            workspace: branch.to_string(),
         })
     }
 
@@ -688,16 +735,17 @@ impl Member<'_> {
     }
 }
 
-/// The repos of a workspace, which must exist.
+/// The repos of the workspace of `branch`, which must exist.
 pub(super) fn members_of_existing<'a>(
     home: &Home,
     project: &'a Project,
-    workspace: &str,
+    branch: &str,
 ) -> Result<Vec<Member<'a>>> {
-    if !any_exists(&workspace_folders(home, project, workspace))? {
-        return Err(Error::WorkspaceNotFound(workspace.to_string()));
+    let name = workspace_name(branch);
+    if !any_exists(&workspace_folders(home, project, &name))? {
+        return Err(Error::WorkspaceNotFound(branch.to_string()));
     }
-    Ok(members(home, project, workspace))
+    Ok(members(home, project, &name))
 }
 
 /// Keys of the repos named by key or alias. `None` when no repo is named: all of them.

@@ -39,7 +39,7 @@ added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
 
 ```console
 $ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 $ ls
 shop-backend
 shop-frontend
@@ -70,7 +70,7 @@ repos:
   shop-backend (backend)    staging  de08597  Fix order totals (5 hours ago)
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-frontend (frontend)  feat/cart  30359cf  Add the cart store (10 minutes ago)  [not on the remote]
     shop-backend (backend)    feat/cart  966f9ed  Add the cart endpoint (10 minutes ago)  [not on the remote]
 ```
@@ -136,7 +136,7 @@ shop-backend (backend)    up to date
 $ octok repo add git@github.com:acme/shop-agent.git --alias agent
 added `shop-agent (agent)` to shop: git@github.com:acme/shop-agent.git
 $ octok checkout feat/cart
-completed workspace `feat-cart` in shop
+completed workspace `feat/cart` in shop
   new branch from the base: shop-agent
 /Users/you/.octotask/workspaces/shop/feat-cart
 $ ls
@@ -160,7 +160,7 @@ shop-frontend (frontend)  skipped: branch is not on the remote yet
 shop-backend (backend)    skipped: branch is not on the remote yet
 shop-agent (agent)        skipped: branch is not on the remote yet
 $ octok rm feat/cart
-error: workspace `feat-cart` has work that would be lost:
+error: workspace `feat/cart` has work that would be lost:
   shop-frontend: 1 unpushed commit on `feat/cart`
   shop-backend: 3 unpushed commits on `feat/cart`
 remove it anyway with `octok rm --force <branch>`
@@ -170,7 +170,7 @@ Check that the work is in `git log origin/staging` of each checkout, then force 
 
 ```console
 $ octok rm --force feat/cart
-removed workspace `feat-cart` from shop
+removed workspace `feat/cart` from shop
 $ octok status
 project: shop
 

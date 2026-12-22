@@ -1011,7 +1011,7 @@ fn repo_rm_is_refused_while_a_workspace_uses_the_repo() {
     env.octok(&["repo", "rm", "frontend"])
         .assert()
         .code(5)
-        .stderr(predicate::str::contains("feat-login"));
+        .stderr(predicate::str::contains("feat/login"));
 }
 
 #[test]
@@ -1046,7 +1046,7 @@ fn branch_creates_a_workspace_and_prints_only_its_path_on_stdout() {
         .assert()
         .success()
         .stdout(format!("{}\n", path.display()))
-        .stderr("created workspace `feat-login` in deeptree\n");
+        .stderr("created workspace `feat/login` in deeptree\n");
 
     for repo in ["frontend", "backend"] {
         assert_eq!(
@@ -1086,7 +1086,7 @@ fn checkout_creates_the_workspace_of_a_branch_that_is_already_on_a_remote() {
         .success()
         .stdout(format!("{}\n", path.display()))
         .stderr(
-            "created workspace `feat-login` in deeptree\n  \
+            "created workspace `feat/login` in deeptree\n  \
              branch from the remote: backend\n  \
              new branch from the base: frontend\n",
         );
@@ -1158,7 +1158,7 @@ fn status_marks_the_checkouts_whose_branch_is_not_on_the_remote() {
     let rows: Vec<String> = env
         .stdout(&["status"])
         .lines()
-        .filter(|line| line.contains("feat/login"))
+        .filter(|line| line.starts_with("    ") && line.contains("feat/login"))
         .map(str::to_string)
         .collect();
     let checkouts = env.json(&["status", "--json"])["workspaces"][0]["checkouts"].clone();
@@ -1286,7 +1286,7 @@ fn status_text_shows_project_repos_and_workspaces() {
     env.octok(&["status"]).assert().success().stdout(format!(
         "project: deeptree\n\n\
          repos:\n  frontend  main  {line}\n\n\
-         workspaces:\n  feat-login  {}\n    \
+         workspaces:\n  feat/login  {}\n    \
          frontend  feat/login  {line}  [not on the remote]\n",
         env.workspace_dir("feat-login").display()
     ));
@@ -1477,7 +1477,7 @@ fn branch_on_an_existing_workspace_adds_the_repos_that_joined_later() {
         .success()
         .stdout(format!("{}\n", path.display()))
         .stderr(
-            "completed workspace `feat-login` in deeptree\n\
+            "completed workspace `feat/login` in deeptree\n\
              \x20 new branch from the base: backend\n",
         );
     env.octok(&["branch", "feat/login"])
@@ -1490,7 +1490,7 @@ fn branch_on_an_existing_workspace_adds_the_repos_that_joined_later() {
         .assert()
         .success()
         .stderr(
-            "completed workspace `feat-login` in deeptree\n\
+            "completed workspace `feat/login` in deeptree\n\
          \x20 branch restored from the cache: frontend\n",
         );
 }
@@ -1504,7 +1504,7 @@ fn rm_deletes_a_workspace_unless_it_holds_unsaved_work() {
     commit(&path.join("backend"), "local work");
 
     env.octok(&["rm", "feat/login"]).assert().code(4).stderr(
-        "error: workspace `feat-login` has work that would be lost:\n\
+        "error: workspace `feat/login` has work that would be lost:\n\
          \x20 frontend: uncommitted changes\n\
          \x20 backend: 1 unpushed commit on `feat/login`\n\
          remove it anyway with `octok rm --force <branch>`\n",
@@ -1514,7 +1514,7 @@ fn rm_deletes_a_workspace_unless_it_holds_unsaved_work() {
     env.octok(&["rm", "--force", "feat/login"])
         .assert()
         .success()
-        .stdout("removed workspace `feat-login` from deeptree\n");
+        .stdout("removed workspace `feat/login` from deeptree\n");
     assert!(!path.exists());
     env.octok(&["rm", "feat/login"])
         .assert()
@@ -1532,7 +1532,7 @@ fn project_rm_is_refused_with_workspaces_and_then_deletes_the_caches() {
         .assert()
         .code(5)
         .stderr(
-            "error: project `deeptree` still has workspaces: feat-login\n\
+            "error: project `deeptree` still has workspaces: feat/login\n\
              remove them first with `octok rm <branch>`\n",
         );
     assert_eq!(env.project_dir_entries(), ["deeptree.yaml"]);
@@ -1834,7 +1834,7 @@ fn a_repo_changes_machine_only_while_no_workspace_uses_it() {
         .assert()
         .code(5)
         .stderr(predicate::str::contains(
-            "repo `backend` is used by workspaces: feat-login",
+            "repo `backend` is used by workspaces: feat/login",
         ));
     assert!(local_cache.is_dir());
     assert!(!remote_cache.exists());
@@ -1879,7 +1879,7 @@ fn project_set_location_moves_the_repos_that_follow_the_project() {
     env.octok(&["project", "set", "--location", "vm"])
         .assert()
         .code(5)
-        .stderr(predicate::str::contains("still has workspaces: feat-login"));
+        .stderr(predicate::str::contains("still has workspaces: feat/login"));
 
     env.octok(&["rm", "feat/login"]).assert().success();
     env.octok(&["project", "set", "--location", "vm"])
@@ -2061,7 +2061,7 @@ fn a_workspace_can_live_whole_on_one_machine() {
         .assert()
         .code(5)
         .stderr(predicate::str::contains(format!(
-            "workspace `feat-here` already exists at {}",
+            "workspace `feat/here` already exists at {}",
             here.display()
         )));
 
@@ -2219,7 +2219,7 @@ fn a_repo_location_that_moves_an_existing_workspace_is_refused() {
         .assert()
         .code(5)
         .stderr(predicate::str::contains(
-            "workspace `feat-x` already exists",
+            "workspace `feat/x` already exists",
         ));
     env.octok(&["checkout", "feat/x", "--location", "backend=local"])
         .assert()
@@ -3529,6 +3529,151 @@ fn repo_set_changes_the_setup_and_run_commands() {
 }
 
 #[test]
+fn repo_set_changes_the_build_and_the_inputs_and_checks_of_setup_and_build() {
+    let env = Env::with_repos(&["frontend"]);
+
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--setup",
+        "npm ci",
+        "--setup-inputs",
+        "package-lock.json",
+        "--setup-check",
+        "test -d node_modules",
+        "--build",
+        "npm run build",
+        "--build-inputs",
+        ".,.env,app/",
+        "--build-check",
+        "test -f .next/BUILD_ID",
+    ])
+    .assert()
+    .success()
+    .stdout("updated `frontend` in deeptree\n");
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(
+        yaml.contains("    setup: npm ci\n    setup_inputs:\n    - package-lock.json\n    setup_check: test -d node_modules\n    build: npm run build\n    build_inputs:\n    - '.'\n    - .env\n    - app\n    build_check: test -f .next/BUILD_ID\n"),
+        "{yaml}"
+    );
+
+    env.octok(&["repo", "set", "frontend", "--build-inputs", "src"])
+        .assert()
+        .success();
+    assert!(
+        env.read("projects/deeptree.yaml")
+            .contains("    build_inputs:\n    - src\n    build_check")
+    );
+
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--no-build-inputs",
+        "--no-build-check",
+    ])
+    .assert()
+    .success();
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(!yaml.contains("build_"), "{yaml}");
+    assert!(yaml.contains("    build: npm run build\n"), "{yaml}");
+
+    env.octok(&["repo", "set", "frontend", "--no-setup", "--no-build"])
+        .assert()
+        .success();
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(!yaml.contains("setup") && !yaml.contains("build"), "{yaml}");
+}
+
+#[test]
+fn repo_set_refuses_inputs_and_checks_without_their_command() {
+    let env = Env::with_repos(&["frontend"]);
+
+    for (flag, value, setting, command) in [
+        ("--setup-inputs", ".", "setup_inputs", "setup"),
+        ("--setup-check", "true", "setup_check", "setup"),
+        ("--build-inputs", ".", "build_inputs", "build"),
+        ("--build-check", "true", "build_check", "build"),
+    ] {
+        env.octok(&["repo", "set", "frontend", flag, value])
+            .assert()
+            .code(2)
+            .stderr(format!("error: repo `frontend` has `{setting}` but no `{command}` command: set one with `octok repo set frontend --{command} <command>`\n"));
+        env.octok(&[
+            "repo",
+            "set",
+            "frontend",
+            flag,
+            value,
+            &format!("--no-{command}"),
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(format!(
+            "cannot be used with '--no-{command}'"
+        )));
+    }
+    assert!(!env.read("projects/deeptree.yaml").contains("build"));
+}
+
+#[test]
+fn repo_set_refuses_an_unusable_input_path() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["repo", "set", "frontend", "--build", "npm run build"])
+        .assert()
+        .success();
+
+    for (paths, refused, reason) in [
+        ("/etc", "/etc", "must be relative to the checkout"),
+        ("src,../shared", "../shared", "must not contain `..`"),
+        ("src,,app", "", "must not be empty"),
+        ("", "", "must not be empty"),
+    ] {
+        env.octok(&["repo", "set", "frontend", "--build-inputs", paths])
+            .assert()
+            .code(2)
+            .stderr(format!(
+                "error: invalid input path `{refused}` of repo `frontend`: {reason}\n"
+            ));
+    }
+    assert!(!env.read("projects/deeptree.yaml").contains("build_inputs"));
+}
+
+#[test]
+fn repo_set_settings_of_setup_and_build_cannot_be_for_one_branch() {
+    let env = Env::with_repos(&["frontend"]);
+
+    for args in [
+        &["--build", "npm run build"][..],
+        &["--no-build"],
+        &["--setup-inputs", "."],
+        &["--no-setup-inputs"],
+        &["--setup-check", "true"],
+        &["--no-setup-check"],
+        &["--build-inputs", "."],
+        &["--no-build-inputs"],
+        &["--build-check", "true"],
+        &["--no-build-check"],
+    ] {
+        let mut command = vec!["repo", "set", "frontend", "--run", "x"];
+        command.extend_from_slice(args);
+        command.extend_from_slice(&["--branch", "feat/login"]);
+        env.octok(&command)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(
+                "cannot be used with '--branch <BRANCH>'",
+            ));
+    }
+    let yaml = env.read("projects/deeptree.yaml");
+    assert!(
+        !yaml.contains("build") && !yaml.contains("workspaces"),
+        "{yaml}"
+    );
+}
+
+#[test]
 fn repo_set_with_a_branch_changes_the_run_command_of_that_workspace_only() {
     let env = Env::with_repos(&["frontend"]);
     env.octok(&[
@@ -3557,7 +3702,7 @@ fn repo_set_with_a_branch_changes_the_run_command_of_that_workspace_only() {
     ])
     .assert()
     .success()
-    .stdout("updated `frontend` in workspace `feat-login` of deeptree\n");
+    .stdout("updated `frontend` in workspace `feat/login` of deeptree\n");
     let yaml = env.read("projects/deeptree.yaml");
     assert!(
         yaml.contains(
@@ -3636,7 +3781,7 @@ fn repo_set_changes_the_env_of_a_repo_and_of_a_workspace() {
     ])
     .assert()
     .success()
-    .stdout("updated `frontend` in workspace `feat-login` of deeptree\n");
+    .stdout("updated `frontend` in workspace `feat/login` of deeptree\n");
     let yaml = env.read("projects/deeptree.yaml");
     assert!(
         yaml.contains(
@@ -4016,6 +4161,63 @@ fn up_starts_only_the_repos_it_is_given_after_their_setup() {
         .assert()
         .code(3)
         .stderr(predicate::str::contains("nope"));
+}
+
+#[test]
+fn up_build_and_up_setup_run_them_even_when_they_are_up_to_date() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&[
+        "repo",
+        "set",
+        "frontend",
+        "--setup",
+        "echo installing",
+        "--build",
+        "echo building",
+        "--build-inputs",
+        ".",
+        "--run",
+        "echo hello",
+    ])
+    .assert()
+    .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+    let all = "frontend | $ echo installing\nfrontend | installing\nfrontend | $ echo building\nfrontend | building\nfrontend | $ echo hello\nfrontend | hello\n";
+
+    assert_eq!(env.stdout(&["up", "--branch", "feat/login"]), all);
+    let skipped = env.stdout(&["up", "--branch", "feat/login"]);
+    assert_eq!(skipped, "frontend | $ echo hello\nfrontend | hello\n");
+    let built = env.stdout(&["up", "--build", "--branch", "feat/login"]);
+    assert_eq!(
+        built,
+        "frontend | $ echo building\nfrontend | building\nfrontend | $ echo hello\nfrontend | hello\n"
+    );
+    assert_eq!(
+        env.stdout(&["up", "--setup", "--branch", "feat/login"]),
+        all
+    );
+}
+
+#[test]
+fn up_build_without_a_build_command_starts_nothing() {
+    let env = Env::with_repos(&["frontend"]);
+    env.octok(&["repo", "set", "frontend", "--run", "echo hello"])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    env.octok(&["up", "--build", "--branch", "feat/login"])
+        .assert()
+        .code(3)
+        .stdout("")
+        .stderr(predicate::str::contains(
+            "octok repo set <repo> --build <command>",
+        ));
+    let (code, failure) = env.document(&["up", "--setup", "--branch", "feat/login", "--json"]);
+    assert_eq!(code, Some(3));
+    assert_eq!(failure["error"]["code"], "nothing_to_force");
+    assert_eq!(failure["error"]["step"], "setup");
+    assert_eq!(failure["error"]["workspace"], "feat-login");
 }
 
 #[test]
@@ -4811,7 +5013,7 @@ fn rm_keeps_the_logs_until_rm_with_logs_deletes_them() {
     env.octok(&["rm", "--logs", "feat/login"])
         .assert()
         .success()
-        .stdout("removed workspace `feat-login` from deeptree\n");
+        .stdout("removed workspace `feat/login` from deeptree\n");
     assert!(!env.dir.path().join("logs/deeptree/feat-login").exists());
     env.octok(&["rm", "--logs", "feat/login"])
         .assert()
@@ -4837,7 +5039,7 @@ fn logs_takes_a_run_and_refuses_one_that_does_not_exist() {
         .assert()
         .code(3)
         .stdout("")
-        .stderr("error: workspace `feat-login` has no run `nope`\n");
+        .stderr("error: workspace `feat/login` has no run `nope`\n");
     let latest = last_run_dir(&env);
     let latest = latest.file_name().unwrap().to_str().unwrap();
     let args = [
@@ -4855,7 +5057,7 @@ fn logs_takes_a_run_and_refuses_one_that_does_not_exist() {
         document["error"],
         serde_json::json!({
             "code": "run_not_found",
-            "message": format!("run `{latest}` of workspace `feat-login` did not start repo `backend`"),
+            "message": format!("run `{latest}` of workspace `feat/login` did not start repo `backend`"),
             "workspace": "feat-login",
             "run": latest,
             "repo": "backend",
@@ -4887,6 +5089,7 @@ fn logs_json_describes_the_run_without_its_output() {
             "run",
             "project",
             "workspace",
+            "branch",
             "started",
             "stopped",
             "ended",
@@ -4898,6 +5101,7 @@ fn logs_json_describes_the_run_without_its_output() {
     assert_eq!(document["run"], run.file_name().unwrap().to_str().unwrap());
     assert_eq!(document["project"], "deeptree");
     assert_eq!(document["workspace"], "feat-login");
+    assert_eq!(document["branch"], "feat/login");
     assert_eq!(document["state"], "ended");
     assert_eq!(document["path"], run.display().to_string());
     let repos = document["repos"].as_array().unwrap();
@@ -4960,7 +5164,7 @@ fn logs_without_a_run_says_how_to_start_one() {
         .assert()
         .code(3)
         .stdout("")
-        .stderr("error: workspace `feat-login` has no run: start one with `octok up`\n");
+        .stderr("error: workspace `feat/login` has no run: start one with `octok up`\n");
     let (code, document) = env.document(&["--json", "logs", "frontend", "--branch", "feat/login"]);
     assert_eq!(code, Some(3));
     assert_eq!(document["error"]["code"], "no_runs");
@@ -5112,7 +5316,7 @@ fn open_of_a_repo_without_worktree_opens_nothing() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "has no worktree in workspace `feat-login`",
+            "has no worktree in workspace `feat/login`",
         ));
 
     assert!(env.editor_calls().is_empty());
@@ -6406,7 +6610,7 @@ fn rm_json_says_what_was_removed_or_why_it_was_refused() {
     );
     let message = error["message"].as_str().unwrap();
     assert!(
-        message.starts_with("workspace `feat-login` has work"),
+        message.starts_with("workspace `feat/login` has work"),
         "{message}"
     );
 
@@ -6924,11 +7128,11 @@ fn status_services_lists_the_live_runs_of_every_project() {
     let text = env.stdout(&["status", "--services"]);
     assert!(
         text.contains(&format!(
-            "[deeptree]  feat-login\n  api  local  running  localhost:{port}\n"
+            "[deeptree]  feat/login\n  api  local  running  localhost:{port}\n"
         )),
         "{text}"
     );
-    assert!(text.contains("[side]  feat-x\n"), "{text}");
+    assert!(text.contains("[side]  feat/x\n"), "{text}");
     assert!(text.contains("  tool  local  running\n"), "{text}");
 
     let services = env.json(&["status", "--services", "--json"]);
@@ -6961,7 +7165,7 @@ fn status_services_names_the_ports_of_no_listed_repo() {
 
     assert_eq!(
         env.stdout(&["status", "--services"]),
-        format!("[deeptree]  feat-login  ports: api={port}\n  web  local  running\n")
+        format!("[deeptree]  feat/login  ports: api={port}\n  web  local  running\n")
     );
 
     up.signal("-INT");

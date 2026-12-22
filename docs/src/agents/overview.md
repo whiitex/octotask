@@ -38,17 +38,27 @@ In Claude Code, [`octok statusline`](../commands/statusline.md) also shows the b
 
 ### What the skill does
 
-When a task touches more than one repository of a project, the agent:
+For any task on a repository of a project, even one, the agent:
 
 1. Checks that `octok` is installed, and asks the user before installing it.
 2. Reads the project with `octok status --json`.
    It never creates projects or registers repositories on its own: the user decides what a project contains.
-3. Opens the workspace with `octok branch <branch> --json`, or `octok checkout <branch> --json` for an existing branch, such as a teammate's.
+3. Opens the workspace of the branch the user names, or a new one, with `octok branch <branch> --json`, or `octok checkout <branch> --json` for an existing branch, such as a teammate's.
 4. Works in each checkout it needs with `git`, and publishes with a plain `git push` in each one it changed.
+   It opens one pull request per changed repository, from the same branch, each listing the others.
 5. Updates the workspace with `octok pull <branch> --json`, and removes it with `octok rm <branch> --json` once the work is merged.
 
 It asks the user first for: `--force` on `octok rm` and `octok project rm`, `octok project rm` itself, `octok repo rm`, any change of a location, any command that changes how a project is set up (`project init`, `project use`, `project set`, `repo add`, `repo set`), `octok dev save`, `--allow-stale-dev` and `octok set-ssh-passphrase`.
 An error message that suggests `--force` is a hint for the user, not for the agent.
+
+### Make it the rule
+
+The agent loads the skill when it judges that a task needs it.
+To send every task on the repositories of a project through `octok`, add one line to the `CLAUDE.md` or `AGENTS.md` that the agent always reads:
+
+```markdown
+All work on the repositories of the project `shop`, even on one repository, happens in octotask workspaces: load the `octotask` skill first.
+```
 
 ## Without skills: AGENTS.md
 
@@ -58,7 +68,7 @@ Paste this into the `AGENTS.md` of the repository, or `CLAUDE.md`, or the file t
 ## Working across repositories with octok
 
 This project's repositories are managed with `octok`: one workspace per feature, with a checkout of every repository on the same branch.
-Use it when a task touches more than one repository.
+Use it for any work on these repositories, even on one.
 
 - Always pass `--json`. Read stdout, never stderr. Check the exit code first.
 - On a failure stdout holds `{"schema":1,"error":{"code":...,"message":...}}`: decide on `error.code`.
@@ -66,6 +76,7 @@ Use it when a task touches more than one repository.
 - New branch: `octok branch <branch> --json`. Existing branch, such as a teammate's: `octok checkout <branch> --json`.
   Both print where each repository is checked out: work in those paths with plain git.
 - Publish with `git push` in each checkout you changed. `octok` never pushes.
+- Open one pull request per changed repository, from the same branch, each listing the others.
 - Update with `octok pull <branch> --json`, remove with `octok rm <branch> --json`.
 - A workspace is named after its branch with `/` turned into `-`, and commands take the branch.
 - Never without asking the user: `--force`, `octok project rm`, `octok repo rm`, changing a `--location`, `octok dev save`, `--allow-stale-dev`, creating or changing projects and repositories.
@@ -105,7 +116,7 @@ $ octok repo add git@github.com:acme/shop-backend.git --alias backend --json
 $ octok branch feat/cart --json 2>/dev/null
 {"schema":1,"project":"shop","workspace":"feat-cart","path":"/Users/you/.octotask/workspaces/shop/feat-cart","repos":[{"key":"shop-frontend","path":"/Users/you/.octotask/workspaces/shop/feat-cart/shop-frontend","outcome":"created"},{"key":"shop-backend","path":"/Users/you/.octotask/workspaces/shop/feat-cart/shop-backend","outcome":"created"}]}
 $ octok branch feat/cart --json || echo "exit $?"
-{"schema":1,"error":{"code":"workspace_exists","message":"workspace `feat-cart` already exists at /Users/you/.octotask/workspaces/shop/feat-cart","workspace":"feat-cart","path":"/Users/you/.octotask/workspaces/shop/feat-cart"}}
+{"schema":1,"error":{"code":"workspace_exists","message":"workspace `feat/cart` already exists at /Users/you/.octotask/workspaces/shop/feat-cart","workspace":"feat-cart","path":"/Users/you/.octotask/workspaces/shop/feat-cart"}}
 exit 5
 $ octok rm feat/nope --json || echo "exit $?"
 {"schema":1,"error":{"code":"workspace_not_found","message":"no workspace for `feat/nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch","workspace":"feat-nope"}}

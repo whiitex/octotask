@@ -38,7 +38,7 @@ repos:
   shop-backend (backend)    staging  de08597  Fix order totals (5 hours ago)
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-backend (backend)    feat/cart  de08597  Fix order totals (5 hours ago)  [not on the remote]
 ```
@@ -134,7 +134,7 @@ cd "$(octok checkout feat/login)"
 ```
 
 ```text
-created workspace `feat-login` in shop
+created workspace `feat/login` in shop
   branch from the remote: shop-backend
   new branch from the base: shop-frontend
 ```
@@ -165,7 +165,8 @@ See [Reviewing a pull request](https://whiitex.github.io/octotask/guides/review-
 ### Starting everything
 
 ```sh
-octok repo set frontend --setup 'npm ci' --run 'npm run dev -- --port 3000'
+octok repo set frontend --setup 'npm ci' --setup-inputs package-lock.json --run 'npm run preview -- --port 3000'
+octok repo set frontend --build 'npm run build' --build-inputs .,.env --build-check 'test -d dist'
 octok project set --port backend=9005,9100-9110
 octok repo set backend --run 'uv run main.py' --env 'PORT={{ ports.backend }}'
 octok repo set frontend --env 'VITE_API_URL=http://localhost:{{ ports.backend }}'
@@ -175,7 +176,9 @@ octok status --services
 octok logs
 ```
 
-Every repository with a run command starts in its checkout, after its setup command the first time, and `Ctrl-C` stops them all.
+Every repository with a run command starts in its checkout, after its setup and build commands, and `Ctrl-C` stops them all.
+A setup or a build with inputs runs only when its command, its env values or the files under its inputs changed since its last success, when its check fails, and for a build after a setup that ran.
+A setup without inputs runs until it succeeds once and again when its command changes, a build without inputs or a check runs every time, and `octok up --setup` or `octok up --build` forces one.
 In WezTerm, and in Ghostty on macOS, each repository opens in a pane of its own on the right; elsewhere, with `--inline` or with `--json`, the output is shown together with the name in front.
 A value shared between repositories is written once and read by the others, and a workspace can override it to run beside another one.
 A port declared with `octok project set --port` is chosen by `octok up` among the allowed ones: free on every machine that uses it, the same for the backend and the frontend that calls it, and kept across runs of the workspace.

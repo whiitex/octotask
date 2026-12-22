@@ -101,11 +101,11 @@ location: api-dev-1:/home/ubuntu/.octotask
 
 ## Example: a workspace across machines
 
-The backend and the agent of `feat-cart` live on `api-dev-1`, the frontend here:
+The backend and the agent of `feat/cart` live on `api-dev-1`, the frontend here:
 
 ```console
 $ octok branch feat/cart
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
   shop-backend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-cart/shop-backend
   shop-agent: api-dev-1:/home/ubuntu/work/octok/workspaces/shop/feat-cart/shop-agent
 /Users/you/.octotask/workspaces/shop/feat-cart
@@ -118,7 +118,7 @@ repos:
   shop-agent (agent)        staging  a1ea388  Tune the prompt (3 days ago)  [api-dev-1:/home/ubuntu/work/octok]
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-backend (backend)    feat/cart  de08597  Fix order totals (5 hours ago)  [not on the remote]  [api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-cart/shop-backend]
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-agent (agent)        feat/cart  a1ea388  Tune the prompt (3 days ago)  [not on the remote]  [api-dev-1:/home/ubuntu/work/octok/workspaces/shop/feat-cart/shop-agent]
@@ -126,11 +126,11 @@ workspaces:
 
 ## Example: a workspace with its own location
 
-The workspace `feat-search` has every repository on this machine:
+The workspace `feat/search` has every repository on this machine:
 
 ```console
 $ octok branch feat/search --location local
-created workspace `feat-search` in shop
+created workspace `feat/search` in shop
 /Users/you/.octotask/workspaces/shop/feat-search
 $ octok status
 project: shop
@@ -141,11 +141,11 @@ repos:
   shop-agent (agent)        staging  a1ea388  Tune the prompt (3 days ago)  [api-dev-1:/home/ubuntu/work/octok]
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-backend (backend)    feat/cart  de08597  Fix order totals (5 hours ago)  [not on the remote]  [api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-cart/shop-backend]
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-agent (agent)        feat/cart  a1ea388  Tune the prompt (3 days ago)  [not on the remote]  [api-dev-1:/home/ubuntu/work/octok/workspaces/shop/feat-cart/shop-agent]
-  feat-search  /Users/you/.octotask/workspaces/shop/feat-search
+  feat/search  /Users/you/.octotask/workspaces/shop/feat-search
     shop-backend (backend)    feat/search  de08597  Fix order totals (5 hours ago)  [not on the remote]
     shop-frontend (frontend)  feat/search  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-agent (agent)        feat/search  a1ea388  Tune the prompt (3 days ago)  [not on the remote]
@@ -153,15 +153,15 @@ workspaces:
 
 ## Example: one repository of a workspace here
 
-The backend of `feat-local` lives here for this workspace only, and `octok rm` deletes the clone made for it:
+The backend of `feat/local` lives here for this workspace only, and `octok rm` deletes the clone made for it:
 
 ```console
 $ octok branch feat/local --location backend=local
-created workspace `feat-local` in shop
+created workspace `feat/local` in shop
   shop-agent: api-dev-1:/home/ubuntu/work/octok/workspaces/shop/feat-local/shop-agent
 /Users/you/.octotask/workspaces/shop/feat-local
 $ octok rm feat/local
-removed workspace `feat-local` from shop
+removed workspace `feat/local` from shop
 ```
 
 ## Example: move a repository and a project
@@ -170,9 +170,9 @@ A move is refused while workspaces exist:
 
 ```console
 $ octok repo set agent --location local
-error: repo `shop-agent` is used by workspaces: feat-cart, feat-search
+error: repo `shop-agent` is used by workspaces: feat/cart, feat/search
 $ octok project set --location api-dev-1
-error: project `shop` still has workspaces: feat-cart, feat-search
+error: project `shop` still has workspaces: feat/cart, feat/search
 remove them first with `octok rm <branch>`
 ```
 
@@ -180,9 +180,9 @@ After removing them, the agent moves here:
 
 ```console
 $ octok rm feat/search
-removed workspace `feat-search` from shop
+removed workspace `feat/search` from shop
 $ octok rm feat/cart
-removed workspace `feat-cart` from shop
+removed workspace `feat/cart` from shop
 $ octok repo set agent --location local
 updated `shop-agent (agent)` in shop
 $ octok repo ls

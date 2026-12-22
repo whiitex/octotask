@@ -50,7 +50,7 @@ created workspace `pr-backend-12` in shop
   shop-frontend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/pr-backend-12/shop-frontend
 /Users/you/.octotask/workspaces/shop/pr-backend-12
 $ cd "$(octok branch feat/cart)/shop-backend"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
   shop-frontend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-cart/shop-frontend
 $ echo 'TOKEN=1' > .env
 $ octok dev save --file .env
@@ -60,7 +60,7 @@ shop-backend (backend)
   new      .env
 $ cd
 $ octok repo set backend --run 'PORT=9005 uv run main.py' --branch feat/cart
-updated `shop-backend` in workspace `feat-cart` of shop
+updated `shop-backend` in workspace `feat/cart` of shop
 $ find .octotask -maxdepth 3 | sort
 .octotask
 .octotask/cache
@@ -144,8 +144,13 @@ Each entry of `repos` is a repository, under its key.
 | `base` | no | The base branch of this repository, instead of the one of the project. |
 | `location` | no | Where this repository lives, instead of the location of the project. |
 | `setup` | no | The shell command `octok up` runs to prepare a checkout before its first run, such as `npm ci`. |
+| `setup_inputs` | no | The paths, relative to the checkout, whose content decides whether `setup` is due, as a list: see [Running](../commands/up.md#rules). Set by `octok repo set --setup-inputs`. |
+| `setup_check` | no | The command that runs when `setup` looks up to date: a non-zero exit makes it due. |
+| `build` | no | The shell command `octok up` runs after `setup` and before `run`, such as `npm run build`. |
+| `build_inputs` | no | The same as `setup_inputs`, for `build`. Set by `octok repo set --build-inputs`. |
+| `build_check` | no | The same as `setup_check`, for `build`. |
 | `run` | no | The shell command `octok up` runs to start the repository, in its checkout. |
-| `env` | no | The env values of `setup` and `run`, by name. A value can read others with templates: see [shared values](../commands/up.md#rules). Set by `octok repo set --env`. |
+| `env` | no | The env values of `setup`, `build`, the checks and `run`, by name. A value can read others with templates: see [shared values](../commands/up.md#rules). Set by `octok repo set --env`. |
 | `logs` | no | The files and folders the code of the repository writes its logs to, relative to its checkout, as a list. `octok up` copies what changes there to the run: see [Logs](../commands/logs.md#rules). Set by `octok repo set --log`. |
 
 ### Workspaces
@@ -177,8 +182,11 @@ Each entry of a workspace `repos` has:
 | Branch | A valid git branch name: not empty, not starting with `-`, no whitespace or control characters, none of `~ ^ : ? * [ \`, no `..`, no `@{`, no part starting with `.` or ending with `.lock`, not ending with `.`, not `@` or `HEAD`. |
 | `url` | `https://`, `http://`, `ssh://`, `git://` or `file://` followed by a path, an absolute path, or the `[user@]host:path` form. No whitespace. |
 | Location | `local`, or `<host>:<absolute path>`. The host is letters, digits, `.`, `_`, `-` and `@`, and does not start with `-`. The path has no control characters. |
-| `setup`, `run` | Any text that is not empty or only blanks. It is handed to `sh` as it is. |
+| `setup`, `setup_check`, `build`, `build_check`, `run` | Any text that is not empty or only blanks. It is handed to `sh` as it is. |
 | A path of `logs` | Not empty, relative to the checkout, without a `..` part, on one line. |
+| A path of `setup_inputs`, `build_inputs` | The rules of a path of `logs`, and without a `,`. `.` is the whole checkout. |
+| `setup_inputs`, `setup_check` | Only with `setup`. |
+| `build_inputs`, `build_check` | Only with `build`. |
 | Workspace name | Not empty and without `/`. |
 | Keys under a workspace `repos` | They must be repositories of the project. |
 

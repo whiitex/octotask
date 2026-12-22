@@ -18,7 +18,7 @@ pub use config::{
 pub use error::{Error, ErrorKind, Result};
 pub use home::Home;
 pub use workspaces::{
-    Checkout, CheckoutOutcome, DevChanges, FetchOutcome, NewCheckout, NewRepo, NewWorkspace,
+    Checkout, CheckoutOutcome, DevChanges, FetchOutcome, Force, NewCheckout, NewRepo, NewWorkspace,
     Opened, Outcome, Panes, Placement, PullOutcome, RepoChanges, RepoResult, RepoRun, RepoStatus,
     Run, RunState, RunSummary, Running, SessionWorkspace, Status, Stopper, UpEvent,
     WorkspaceRepoChanges, WorkspaceStatus, check_remote_branch, checkout_workspace,

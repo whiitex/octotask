@@ -16,11 +16,11 @@ use std::thread;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
-    Editor, Error, Gh, Git, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome, Panes,
-    Placement, Project, PullRequest, Registry, RepoChanges, Result, Running, SessionWorkspace, Ssh,
-    Stopper, Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch, checkout_workspace,
-    create_workspace, dev_changes, fetch_repos, find_run, live_runs, live_runs_of,
-    locate_workspace, open_panes, open_workspace, pull_workspace, register_repo, remember_session,
+    Editor, Error, Force, Gh, Git, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome,
+    Panes, Placement, Project, PullRequest, Registry, RepoChanges, Result, Running,
+    SessionWorkspace, Ssh, Stopper, Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch,
+    checkout_workspace, create_workspace, dev_changes, fetch_repos, find_run, live_runs,
+    live_runs_of, open_panes, open_workspace, pull_workspace, register_repo, remember_session,
     remove_project, remove_workspace, remove_workspace_and_logs, resolve_location,
     review_workspace, save_dev_changes, session_workspace, set_project_location, start_workspace,
     status, unregister_repo, update_repo, update_workspace_repo, validate_branch, workspace_name,
@@ -140,6 +140,12 @@ enum Command {
         /// Show the output of every repo here, also in a terminal where octok opens a pane per repo
         #[arg(long)]
         inline: bool,
+        /// Run the `setup` command of the repos even when it is up to date
+        #[arg(long)]
+        setup: bool,
+        /// Run the `build` command of the repos even when it is up to date
+        #[arg(long)]
+        build: bool,
     },
     /// Show the last run of a workspace: how each repo ended and where its output is
     Logs {
@@ -373,7 +379,7 @@ enum RepoCommand {
         /// Key or alias of the repo
         repo: String,
         #[command(flatten)]
-        changes: RepoSetArgs,
+        changes: Box<RepoSetArgs>,
     },
     /// Unregister a repo, given by key or alias, and delete its clone
     Rm {
@@ -435,17 +441,59 @@ struct RepoSetArgs {
     /// Shell command that `octok up` runs in a checkout before its first run, e.g. `npm ci`
     #[arg(long, conflicts_with = "no_setup")]
     setup: Option<String>,
-    /// Remove the setup command
+    /// Remove the setup command, its inputs and its check
     #[arg(long)]
     no_setup: bool,
+    /// Paths whose content decides whether setup is due, comma separated, relative to the
+    /// checkout: `.` is the whole checkout. Replaces the paths set before
+    #[arg(
+        long,
+        value_name = "PATHS",
+        allow_hyphen_values = true,
+        conflicts_with_all = ["no_setup_inputs", "no_setup"]
+    )]
+    setup_inputs: Option<String>,
+    /// Remove the setup inputs
+    #[arg(long)]
+    no_setup_inputs: bool,
+    /// Command run when setup looks up to date: a non-zero exit makes it due
+    #[arg(long, value_name = "COMMAND", conflicts_with_all = ["no_setup_check", "no_setup"])]
+    setup_check: Option<String>,
+    /// Remove the setup check
+    #[arg(long)]
+    no_setup_check: bool,
+    /// Shell command that `octok up` runs after setup and before run, e.g. `npm run build`
+    #[arg(long, conflicts_with = "no_build")]
+    build: Option<String>,
+    /// Remove the build command, its inputs and its check
+    #[arg(long)]
+    no_build: bool,
+    /// Paths whose content decides whether build is due, comma separated, relative to the
+    /// checkout: `.` is the whole checkout. Replaces the paths set before
+    #[arg(
+        long,
+        value_name = "PATHS",
+        allow_hyphen_values = true,
+        conflicts_with_all = ["no_build_inputs", "no_build"]
+    )]
+    build_inputs: Option<String>,
+    /// Remove the build inputs
+    #[arg(long)]
+    no_build_inputs: bool,
+    /// Command run when build looks up to date: a non-zero exit makes it due
+    #[arg(long, value_name = "COMMAND", conflicts_with_all = ["no_build_check", "no_build"])]
+    build_check: Option<String>,
+    /// Remove the build check
+    #[arg(long)]
+    no_build_check: bool,
     /// Shell command that `octok up` runs in the checkout to start the repo
     #[arg(long, conflicts_with = "no_run")]
     run: Option<String>,
     /// Remove the run command
     #[arg(long)]
     no_run: bool,
-    /// Env value of the setup and run commands, e.g. `PORT=9008`: can be repeated. A value can
-    /// read others, e.g. `{{repos.backend.env.PORT}}`
+    /// Env value of the setup, build, check and run commands, e.g. `PORT=9008`: can be repeated.
+    /// A value can read others, e.g. `{{repos.backend.env.PORT}}`
     #[arg(long, value_name = "NAME=VALUE", value_parser = name_and_value)]
     env: Vec<(String, String)>,
     /// Remove an env value: can be repeated
@@ -464,18 +512,22 @@ struct RepoSetArgs {
         requires = "workspace_change",
         conflicts_with_all = [
             "alias", "no_alias", "base", "no_base", "url", "location", "no_location", "setup",
-            "no_setup", "log", "no_log",
+            "no_setup", "setup_inputs", "no_setup_inputs", "setup_check", "no_setup_check",
+            "build", "no_build", "build_inputs", "no_build_inputs", "build_check",
+            "no_build_check", "log", "no_log",
         ]
     )]
     branch: Option<String>,
 }
 
 impl RepoSetArgs {
-    /// `location` is `--location` once resolved.
+    /// `location` is `--location` once resolved, `inputs` are the paths of
+    /// `--setup-inputs` and `--build-inputs` once split.
     /// `env` is [`Self::env_changes`], `logs` is [`Self::log_changes`].
     fn changes<'a>(
         &'a self,
         location: Option<&'a Location>,
+        inputs: &'a InputPaths<'a>,
         env: &'a [(&'a str, Option<&'a str>)],
         logs: &'a [(&'a str, bool)],
     ) -> RepoChanges<'a> {
@@ -485,9 +537,22 @@ impl RepoSetArgs {
             url: self.url.as_deref(),
             location: optional_change(location, self.no_location),
             setup: optional_change(self.setup.as_deref(), self.no_setup),
+            setup_inputs: optional_change(inputs.setup.as_deref(), self.no_setup_inputs),
+            setup_check: optional_change(self.setup_check.as_deref(), self.no_setup_check),
+            build: optional_change(self.build.as_deref(), self.no_build),
+            build_inputs: optional_change(inputs.build.as_deref(), self.no_build_inputs),
+            build_check: optional_change(self.build_check.as_deref(), self.no_build_check),
             run: optional_change(self.run.as_deref(), self.no_run),
             env,
             logs,
+        }
+    }
+
+    /// `--setup-inputs` and `--build-inputs`, split at the commas.
+    fn input_paths(&self) -> InputPaths<'_> {
+        InputPaths {
+            setup: comma_list(self.setup_inputs.as_deref()),
+            build: comma_list(self.build_inputs.as_deref()),
         }
     }
 
@@ -507,6 +572,16 @@ impl RepoSetArgs {
         let removed = self.no_log.iter().map(|path| (path.as_str(), false));
         added.chain(removed).collect()
     }
+}
+
+/// The paths of `--setup-inputs` and `--build-inputs`, when given.
+struct InputPaths<'a> {
+    setup: Option<Vec<&'a str>>,
+    build: Option<Vec<&'a str>>,
+}
+
+fn comma_list(text: Option<&str>) -> Option<Vec<&str>> {
+    Some(text?.split(',').collect())
 }
 
 /// `--x <value>` sets, `--no-x` clears, neither leaves the setting alone.
@@ -624,7 +699,7 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             let name = remove(&registry, &project_name, &branch, force)?;
             let document = json!({"project": project_name, "removed": name});
             out.result(&document, |_| {
-                println!("removed workspace `{name}` from {project_name}");
+                println!("removed workspace `{branch}` from {project_name}");
             });
         }
         Command::Pr(PrCommand::Review(args)) => review(&registry, &resolve_project()?, &args, out)?,
@@ -637,11 +712,11 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             branch,
         }) => {
             let usage = "octok dev save --branch <branch>";
-            let (project_name, workspace) =
+            let (project_name, branch) =
                 target_workspace(&registry, explicit_project, branch.as_deref(), usage)?;
             let project = registry.load_project(&project_name)?;
             let (repos, files) = (as_strs(&repos), as_strs(&files));
-            let saved = save_dev_changes(registry.home(), &project, &workspace, &repos, &files)?;
+            let saved = save_dev_changes(registry.home(), &project, &branch, &repos, &files)?;
             print_dev_changes(out, &project, &saved, false);
         }
         Command::Dev(DevCommand::Show { repos }) => {
@@ -653,12 +728,15 @@ fn run(cli: Cli, out: Output) -> Result<ExitCode> {
             repos,
             branch,
             inline,
+            setup,
+            build,
         } => {
             return up(
                 &registry,
                 explicit_project,
                 branch.as_deref(),
                 &repos,
+                Force { setup, build },
                 inline,
                 out,
             );
@@ -810,7 +888,7 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
                 let project = registry.load_project(project_name)?;
                 let document = RepoDocument::new(&project, Some(&workspace), &key);
                 out.result(&document, |_| {
-                    println!("updated `{key}` in workspace `{workspace}` of {project_name}");
+                    println!("updated `{key}` in workspace `{branch}` of {project_name}");
                 });
                 return Ok(());
             }
@@ -821,6 +899,7 @@ fn repo(registry: &Registry, project_name: &str, cmd: RepoCommand, out: Output) 
                 &repo,
                 &changes.changes(
                     location.as_ref(),
+                    &changes.input_paths(),
                     &changes.env_changes(),
                     &changes.log_changes(),
                 ),
@@ -1018,9 +1097,8 @@ fn open(
         &placement,
         request.allow_stale_dev,
     )?;
-    let name = workspace_name(request.branch);
     remember_claude_session(registry.home(), project_name, request.branch);
-    print_workspace(out, project_name, &name, &workspace);
+    print_workspace(out, project_name, request.branch, &workspace);
     Ok(())
 }
 
@@ -1119,7 +1197,7 @@ fn review(registry: &Registry, project_name: &str, args: &ReviewArgs, out: Outpu
         args.allow_stale_dev,
     )?;
     remember_claude_session(registry.home(), project_name, &branch);
-    print_workspace(out, project_name, &workspace_name(&branch), &workspace);
+    print_workspace(out, project_name, &branch, &workspace);
     Ok(())
 }
 
@@ -1255,13 +1333,13 @@ fn pull(
     branch: Option<&str>,
     out: Output,
 ) -> Result<ExitCode> {
-    let (project_name, workspace) =
+    let (project_name, branch) =
         target_workspace(registry, explicit_project, branch, "octok pull <branch>")?;
     let project = registry.load_project(&project_name)?;
     let report = Report {
         project: &project.name,
-        workspace: Some(&workspace),
-        repos: pull_workspace(registry.home(), &project, &workspace)?,
+        workspace: Some(&workspace_name(&branch)),
+        repos: pull_workspace(registry.home(), &project, &branch)?,
     };
     out.result(&report, |report| print_pull_report(&project, &report.repos));
     Ok(report_exit_code(&report.repos))
@@ -1276,18 +1354,15 @@ fn up(
     explicit_project: Option<&str>,
     branch: Option<&str>,
     repos: &[String],
+    force: Force,
     inline: bool,
     out: Output,
 ) -> Result<ExitCode> {
     let usage = "octok up --branch <branch>";
-    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let (project_name, branch) = target_workspace(registry, explicit_project, branch, usage)?;
     let project = registry.load_project(&project_name)?;
-    let running = start_workspace(registry.home(), &project, &workspace, &as_strs(repos))?;
+    let running = start_workspace(registry.home(), &project, &branch, &as_strs(repos), force)?;
     let interrupted = stop_on_signal(running.stopper());
-    let branch = match branch {
-        Some(branch) => branch.to_string(),
-        None => branch_of_current_dir(registry.home()).unwrap_or_else(|| workspace.clone()),
-    };
     remember_claude_session(registry.home(), &project_name, &branch);
     let labels = running.labels();
     // First, so the lines below are printed at the width the panes leave: WezTerm loses text
@@ -1300,7 +1375,7 @@ fn up(
     let started = json!({
         "event": "started",
         "project": project_name,
-        "workspace": workspace,
+        "workspace": workspace_name(&branch),
         "repos": running.started().collect::<Vec<_>>(),
         "ports": running.ports(),
         "logs": running.logs(),
@@ -1369,10 +1444,10 @@ fn logs(
     out: Output,
 ) -> Result<()> {
     let usage = "octok logs --branch <branch>";
-    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let (project_name, branch) = target_workspace(registry, explicit_project, branch, usage)?;
     let project = registry.load_project(&project_name)?;
     let key = repo.map(|repo| project.resolve_repo(repo)).transpose()?;
-    let run = find_run(registry.home(), &project, &workspace, run, key)?;
+    let run = find_run(registry.home(), &project, &branch, run, key)?;
     print_run(out, &run, key)
 }
 
@@ -1385,18 +1460,12 @@ fn open_editor(
     out: Output,
 ) -> Result<ExitCode> {
     let usage = "octok open <editor> --branch <branch>";
-    let (project_name, workspace) = target_workspace(registry, explicit_project, branch, usage)?;
+    let (project_name, branch) = target_workspace(registry, explicit_project, branch, usage)?;
     let project = registry.load_project(&project_name)?;
-    let repos = open_workspace(
-        registry.home(),
-        &project,
-        &workspace,
-        editor,
-        &as_strs(repos),
-    )?;
+    let repos = open_workspace(registry.home(), &project, &branch, editor, &as_strs(repos))?;
     let report = Report {
         project: &project.name,
-        workspace: Some(&workspace),
+        workspace: Some(&workspace_name(&branch)),
         repos,
     };
     out.result(&report, |report| print_open_report(&project, &report.repos));
@@ -1459,30 +1528,22 @@ fn stop_on_signal(stopper: Stopper) -> Arc<AtomicBool> {
     interrupted
 }
 
-/// Project and workspace a command acts on: the ones of `branch`, else the ones that
-/// contain the current directory. `usage` shows how to pass the branch.
+/// Project and branch of the workspace a command acts on: `branch`, else the one of the
+/// workspace that contains the current directory. `usage` shows how to pass the branch.
 fn target_workspace(
     registry: &Registry,
     explicit_project: Option<&str>,
     branch: Option<&str>,
     usage: &'static str,
 ) -> Result<(String, String)> {
-    match branch {
-        Some(branch) => Ok((
-            registry.resolve_project(explicit_project)?,
-            workspace_name(branch),
-        )),
-        None => std::env::current_dir()
-            .ok()
-            .and_then(|dir| locate_workspace(registry.home(), &dir))
-            .ok_or(Error::NotInWorkspace(usage)),
+    if let Some(branch) = branch {
+        let project_name = registry.resolve_project(explicit_project)?;
+        return Ok((project_name, branch.to_string()));
     }
-}
-
-fn branch_of_current_dir(home: &Home) -> Option<String> {
-    let dir = std::env::current_dir().ok()?;
-    let workspace = session_workspace(home, None, Some(&dir)).ok()??;
-    Some(workspace.branch)
+    let dir = std::env::current_dir().ok();
+    let workspace = session_workspace(registry.home(), None, dir.as_deref())?
+        .ok_or(Error::NotInWorkspace(usage))?;
+    Ok((workspace.project, workspace.branch))
 }
 
 /// Saves the workspace for `octok statusline` when Claude Code runs this command.
