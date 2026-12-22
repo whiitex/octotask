@@ -38,7 +38,7 @@ repos:
   shop-backend (backend)    staging  de08597  Fix order totals (5 hours ago)
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-backend (backend)    feat/cart  de08597  Fix order totals (5 hours ago)  [not on the remote]
 ```
@@ -134,7 +134,7 @@ cd "$(octok checkout feat/login)"
 ```
 
 ```text
-created workspace `feat-login` in shop
+created workspace `feat/login` in shop
   branch from the remote: shop-backend
   new branch from the base: shop-frontend
 ```

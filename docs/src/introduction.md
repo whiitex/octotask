@@ -26,7 +26,7 @@ $ octok repo add git@github.com:acme/shop-backend.git --alias backend
 added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
 
 $ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 $ ls
 shop-backend
 shop-frontend
@@ -39,7 +39,7 @@ repos:
   shop-backend (backend)    staging  de08597  Fix order totals (5 hours ago)
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-backend (backend)    feat/cart  de08597  Fix order totals (5 hours ago)  [not on the remote]
 ```

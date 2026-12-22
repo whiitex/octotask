@@ -50,7 +50,7 @@ created workspace `pr-backend-12` in shop
   shop-frontend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/pr-backend-12/shop-frontend
 /Users/you/.octotask/workspaces/shop/pr-backend-12
 $ cd "$(octok branch feat/cart)/shop-backend"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
   shop-frontend: api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-cart/shop-frontend
 $ echo 'TOKEN=1' > .env
 $ octok dev save --file .env
@@ -60,7 +60,7 @@ shop-backend (backend)
   new      .env
 $ cd
 $ octok repo set backend --run 'PORT=9005 uv run main.py' --branch feat/cart
-updated `shop-backend` in workspace `feat-cart` of shop
+updated `shop-backend` in workspace `feat/cart` of shop
 $ find .octotask -maxdepth 3 | sort
 .octotask
 .octotask/cache

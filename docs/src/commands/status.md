@@ -24,14 +24,14 @@ What `octok status` prints for a project: its repositories, its workspaces, the 
   The only network use is `ssh`, for the repositories on [another machine](locations.md).
 - **`repos:`** has a line per repository, in project order: key, alias, base branch in effect (the repository's own, else the project's) and the tip of that branch as of the last fetch.
   A repository on another machine ends with its location, such as `[api-dev-1:/home/ubuntu/.octotask]`.
-- **`workspaces:`** has a group per workspace, in alphabetical order, with its folder on this machine when it has one.
+- **`workspaces:`** has a group per workspace, in alphabetical order, with its branch and its folder on this machine when it has one.
   Below it, a row per repository of the project, with the branch and commit of its checkout, so a missing checkout stands out.
 - **`orphan caches`** lists the clones in the cache folder that no repository of the project owns, on every machine the project uses, as `<host>:<path>` on another machine.
   A key renamed by hand in the project file leaves one behind; `octok status` only reports it, and you can delete the folder.
 - **Errors:** a checkout that cannot be read does not hide the other rows, and the command still exits with code 0.
   A machine that cannot be reached fails the whole command with the error of `ssh` and exit code 7; without a terminal, `ssh` fails instead of asking a question.
 - **`--services`** reads the [run folders](logs.md) on this machine, so it needs no project and ignores `-p`.
-  Each `octok up` running now is a line with its project, its workspace and its [ports](up.md#rules), then a row per repository: alias or key, location, and `running` or how it ended.
+  Each `octok up` running now is a line with its project, its branch and its [ports](up.md#rules), then a row per repository: alias or key, location, and `running` or how it ended.
   With nothing running it prints ``no `octok up` is running``.
 - **A closed pipe**, as in `octok status | head -1`, ends the command quietly.
 
@@ -44,7 +44,7 @@ What a line can show:
 | `(detached)` | checkout | The checkout is on a detached HEAD. |
 | `[not on the remote]` | checkout | The branch was not on the remote at the last fetch: a new branch until its `git push`, or a branch deleted on the remote. |
 | `[<host>:<path>]` | checkout | The checkout lives on another machine, at that path. |
-| `` no worktree: add it with `octok checkout <branch>` `` | checkout | The repository has no checkout in the workspace, for example because it was registered later: see [Workspaces](workspaces.md#example-complete-a-workspace). The hint names the branch, or says `<branch>` when no checkout of the workspace has one to read. |
+| `` no worktree: add it with `octok checkout <branch>` `` | checkout | The repository has no checkout in the workspace, for example because it was registered later: see [Workspaces](workspaces.md#example-complete-a-workspace). The hint names the branch, or says `<branch>` when no checkout of the workspace is on it. |
 | `cannot be read: <reason>` | checkout | The branch and commit could not be read; the reason is the last line of the error of `git`. |
 | `none (add one with ...)` | `repos:`, `workspaces:` | The project has no repositories, or no workspaces. |
 
@@ -65,7 +65,7 @@ added `shop-frontend (frontend)` to shop: git@github.com:acme/shop-frontend.git
 $ octok repo add git@github.com:acme/shop-backend.git --alias backend
 added `shop-backend (backend)` to shop: git@github.com:acme/shop-backend.git
 $ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 $ octok status
 project: shop
 
@@ -74,7 +74,7 @@ repos:
   shop-backend (backend)    staging  de08597  Fix order totals (5 hours ago)
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-backend (backend)    feat/cart  de08597  Fix order totals (5 hours ago)  [not on the remote]
 ```
@@ -125,7 +125,7 @@ cloned at api-dev-1:/home/ubuntu/.octotask
 $ octok repo add git@github.com:acme/shop-frontend.git
 added `shop-frontend` to remote: git@github.com:acme/shop-frontend.git
 $ octok branch feat/search
-created workspace `feat-search` in remote
+created workspace `feat/search` in remote
   shop-agent: api-dev-1:/home/ubuntu/.octotask/workspaces/remote/feat-search/shop-agent
 /Users/you/.octotask/workspaces/remote/feat-search
 $ octok status
@@ -136,7 +136,7 @@ repos:
   shop-frontend  staging  1ec5189  Add cart page (2 days ago)
 
 workspaces:
-  feat-search  /Users/you/.octotask/workspaces/remote/feat-search
+  feat/search  /Users/you/.octotask/workspaces/remote/feat-search
     shop-agent     feat/search  a1ea388  Tune the prompt (3 days ago)  [not on the remote]  [api-dev-1:/home/ubuntu/.octotask/workspaces/remote/feat-search/shop-agent]
     shop-frontend  feat/search  1ec5189  Add cart page (2 days ago)  [not on the remote]
 ```
@@ -147,10 +147,10 @@ Two workspaces of `shop` and one of `blog`:
 
 ```text
 $ octok status --services
-[shop]  feat-cart
+[shop]  feat/cart
   frontend  local                          running  localhost:23411
   backend   api-dev-1:/home/you/.octotask  running  api-dev-1:9100
-[shop]  feat-login  ports: frontend=17240
+[shop]  feat/login  ports: frontend=17240
   backend  api-dev-1:/home/you/.octotask  running  api-dev-1:9005
 [blog]  main
   site  local  failed (exit code 1)

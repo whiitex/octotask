@@ -55,10 +55,10 @@ The project names differ by themselves, but the ports must be set:
 
 ```console
 $ octok branch feat/cart
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 /Users/you/.octotask/workspaces/shop/feat-cart
 $ octok repo set backend --env PORT=9009 --env DB_PORT=5433 --branch feat/cart
-updated `shop-backend` in workspace `feat-cart` of shop
+updated `shop-backend` in workspace `feat/cart` of shop
 ```
 
 `octok up --branch feat/cart` now starts the project `backend-feat-cart`, with the database on 5433 and the backend on 9009, and its frontend calls `http://localhost:9009`.

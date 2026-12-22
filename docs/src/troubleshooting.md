@@ -122,9 +122,9 @@ added `shop-frontend (frontend)` to shop: git@github.com:acme/shop-frontend.git
 |---|---|---|
 | ``no repo has a branch `nope` on its remote ...`` | `branch_not_found`, 3 | `octok checkout` is for a pushed branch: start a new one with `octok branch <branch>`. |
 | ``branch `feat/login` already exists on the remote of ...`` | `branch_exists`, 5 | Use `octok checkout`, or another name. |
-| ``workspace `feat-cart` already exists at <path>`` | `workspace_exists`, 5 | `cd "$(octok checkout feat/cart)"` goes into it and adds the checkouts it lacks. |
+| ``workspace `feat/cart` already exists at <path>`` | `workspace_exists`, 5 | `cd "$(octok checkout feat/cart)"` goes into it and adds the checkouts it lacks. |
 | ``workspace `feat-cart` is the one of the branch `feat/cart` ...`` | `workspace_of_another_branch`, 5 | `feat/cart` and `feat-cart` give the same folder: remove the other workspace, or use another branch name. |
-| ``no workspace for `feat-nope` ...`` | `workspace_not_found`, 3 | `octok status` lists the workspaces. A command takes the branch of a workspace, never a folder name. `octok rm` names the branch you gave, the others the workspace. |
+| ``no workspace for `feat/nope` ...`` | `workspace_not_found`, 3 | `octok status` lists the workspaces. A command takes the branch of a workspace, never a folder name. |
 | `not inside a workspace ...` | `not_in_workspace`, 2 | Pass the branch, or `cd` into the workspace. |
 | ``branch `fix/prompt` of `shop-agent` is already checked out in <path>`` | `branch_in_use`, 5 | A branch lives in one checkout at a time: use that workspace, or remove it first. |
 
@@ -137,14 +137,14 @@ $ octok branch feat/login
 error: branch `feat/login` already exists on the remote of: shop-backend, shop-frontend
 check it out with `octok checkout feat/login`, or choose another name
 $ cd "$(octok checkout feat/login)"
-created workspace `feat-login` in shop
+created workspace `feat/login` in shop
   branch from the remote: shop-backend, shop-frontend
 $ octok branch feat/login
-error: workspace `feat-login` already exists at /Users/you/.octotask/workspaces/shop/feat-login
+error: workspace `feat/login` already exists at /Users/you/.octotask/workspaces/shop/feat-login
 $ cd "$(octok branch feat/cart)"
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 $ octok branch feat/cart
-error: workspace `feat-cart` already exists at /Users/you/.octotask/workspaces/shop/feat-cart
+error: workspace `feat/cart` already exists at /Users/you/.octotask/workspaces/shop/feat-cart
 $ octok checkout feat-cart
 error: workspace `feat-cart` is the one of the branch `feat/cart`, whose name gives the same folder
 remove it with `octok rm feat/cart`, or use another branch name
@@ -152,16 +152,16 @@ $ cd
 $ octok pull
 error: not inside a workspace: pass its branch, as in `octok pull <branch>`
 $ octok up --branch feat/nope
-error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch
+error: no workspace for `feat/nope`: create it with `octok checkout <branch>`, or with `octok checkout -b <branch>` for a new branch
 ```
 
 ## Running
 
 | Message | Code, exit | Fix |
 |---|---|---|
-| ``no repo of workspace `feat-login` has a `run` command ...`` | `nothing_to_run`, 3 | Set one with `octok repo set <repo> --run <command>`. |
+| ``no repo of workspace `feat/login` has a `run` command ...`` | `nothing_to_run`, 3 | Set one with `octok repo set <repo> --run <command>`. |
 | ``repo `shop-backend` has no `run` command ...`` | `no_run_command`, 3 | Set one for the repository you named. |
-| ``no repo to start in workspace `feat-login` has a `build` command for `--build` ...`` | `nothing_to_force`, 3 | Set the command with `octok repo set <repo> --build <command>`, or leave out `--build`. The same goes for `setup` and `--setup`. |
+| ``no repo to start in workspace `feat/login` has a `build` command for `--build` ...`` | `nothing_to_force`, 3 | Set the command with `octok repo set <repo> --build <command>`, or leave out `--build`. The same goes for `setup` and `--setup`. |
 | ``env `API` of repo `shop-frontend` uses `{{ repos.backend.env.PORT }}`, which is not defined`` | `undefined_variable`, 3 | Set it with `octok repo set backend --env PORT=<value>`, or with `--branch` for this workspace only. |
 | ``no free port for `backend` in 9005,9100-9110 on local, api-dev-1`` | `no_free_port`, 5 | Stop another `octok up` that holds one, found with `octok status --services`, or allow more ports with `octok project set --port`. |
 | ``invalid ports `<name>`: <reason>`` | `invalid_ports`, 2 | Give `any`, or ports from 1 to 65535 and `a-b` ranges joined by `,`. |
@@ -173,9 +173,9 @@ error: no workspace for `feat-nope`: create it with `octok checkout <branch>`, o
 | ``` `rsync` not found: install it or add it to PATH``` | `tool_not_found`, 7 | Install `rsync`: `octok up` needs it for a repository with [log files](commands/logs.md#rules). |
 | ``` `sh (mark logs)` failed in <dir> (exit status: 127)```, then a line saying that `find` is not found | `command_failed`, 1 | Install `find` on the machine of the repository: `octok up` needs it for a repository with [log files](commands/logs.md#rules), and starts nothing without it. |
 | ``repo `shop-agent` has no worktree in workspace ...`` | `no_worktree`, 3 | See the next section. |
-| ``workspace `feat-login` has no run ...`` | `no_runs`, 3 | Start it with `octok up`, or with `octok up <repo>` for a repository that no [kept run](commands/logs.md) started. |
-| ``workspace `feat-login` has no run `<id>` `` | `run_not_found`, 3 | Use the id of a [kept run](commands/logs.md), or leave out `--run`. |
-| ``run `<id>` of workspace `feat-login` did not start repo `shop-backend` `` | `run_not_found`, 3 | Leave out `--run` to read the last run that started it. |
+| ``workspace `feat/login` has no run ...`` | `no_runs`, 3 | Start it with `octok up`, or with `octok up <repo>` for a repository that no [kept run](commands/logs.md) started. |
+| ``workspace `feat/login` has no run `<id>` `` | `run_not_found`, 3 | Use the id of a [kept run](commands/logs.md), or leave out `--run`. |
+| ``run `<id>` of workspace `feat/login` did not start repo `shop-backend` `` | `run_not_found`, 3 | Leave out `--run` to read the last run that started it. |
 
 `<repo> | ended (exit status: N)` says how each repository ended, and a repository whose setup or build failed is not started: read the output under its `$ <setup command>` or `$ <build command>` line, which `octok logs <repo>` prints again.
 ``warning: <path>: <reason>`` during `octok up` says that a write to the run folder failed: the commands go on, and [Logs](commands/logs.md) says what is saved.
@@ -187,13 +187,13 @@ See [Running](commands/up.md) for the exit codes.
 
 ```console
 $ octok up --branch feat/login
-error: no repo of workspace `feat-login` has a `run` command: set one with `octok repo set <repo> --run <command>`
+error: no repo of workspace `feat/login` has a `run` command: set one with `octok repo set <repo> --run <command>`
 $ octok up backend --branch feat/login
 error: repo `shop-backend` has no `run` command: set one with `octok repo set shop-backend --run <command>`
 $ octok logs --branch feat/login
-error: workspace `feat-login` has no run: start one with `octok up`
+error: workspace `feat/login` has no run: start one with `octok up`
 $ octok logs --run nope --branch feat/login
-error: workspace `feat-login` has no run `nope`
+error: workspace `feat/login` has no run `nope`
 ```
 
 ## A repository added later
@@ -207,7 +207,7 @@ added `shop-agent (agent)` to shop: git@github.com:acme/shop-agent.git
 $ octok repo set agent --run true
 updated `shop-agent (agent)` in shop
 $ octok up agent --branch feat/login
-error: repo `shop-agent` has no worktree in workspace `feat-login`: add it with `octok checkout <branch>`
+error: repo `shop-agent` has no worktree in workspace `feat/login`: add it with `octok checkout <branch>`
 $ octok status
 project: shop
 
@@ -217,11 +217,11 @@ repos:
   shop-agent (agent)        staging  a1ea388  Tune the prompt (3 days ago)
 
 workspaces:
-  feat-cart  /Users/you/.octotask/workspaces/shop/feat-cart
+  feat/cart  /Users/you/.octotask/workspaces/shop/feat-cart
     shop-backend (backend)    feat/cart  de08597  Fix order totals (5 hours ago)  [not on the remote]
     shop-frontend (frontend)  feat/cart  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-agent (agent)        no worktree: add it with `octok checkout feat/cart`
-  feat-login  /Users/you/.octotask/workspaces/shop/feat-login
+  feat/login  /Users/you/.octotask/workspaces/shop/feat-login
     shop-backend (backend)    feat/login  ec75932  Add login endpoint (3 hours ago)
     shop-frontend (frontend)  feat/login  1695c74  Add login form (4 hours ago)
     shop-agent (agent)        no worktree: add it with `octok checkout feat/login`
@@ -268,7 +268,7 @@ a branch lives in one workspace at a time: use that workspace, or remove it firs
 
 | Message | Code, exit | Fix |
 |---|---|---|
-| ``workspace `feat-cart` has work that would be lost:``, then one line per finding | `workspace_has_work`, 4 | Commit and push what you keep, then `octok rm` again. `--force` discards the work: use it only when it is merged or not needed. |
+| ``workspace `feat/cart` has work that would be lost:``, then one line per finding | `workspace_has_work`, 4 | Commit and push what you keep, then `octok rm` again. `--force` discards the work: use it only when it is merged or not needed. |
 | ``repo `shop-agent` is used by workspaces: r1`` | `repo_in_use`, 5 | Remove those workspaces first with `octok rm <branch>`. |
 | ``project `shop` still has workspaces ...`` | `project_in_use`, 5 | Remove them with `octok rm <branch>`, or with their work by `octok project rm --force shop`. |
 
@@ -280,16 +280,16 @@ $ echo 'def cart(): ...' > "$HOME/.octotask/workspaces/shop/feat-cart/shop-backe
 $ git -C "$HOME/.octotask/workspaces/shop/feat-cart/shop-backend" add cart.py
 $ git -C "$HOME/.octotask/workspaces/shop/feat-cart/shop-backend" commit --quiet -m "Add the cart endpoint"
 $ octok rm feat/cart
-error: workspace `feat-cart` has work that would be lost:
+error: workspace `feat/cart` has work that would be lost:
   shop-backend: 1 unpushed commit on `feat/cart`
 remove it anyway with `octok rm --force <branch>`
 $ octok repo rm agent
 error: repo `shop-agent` is used by workspaces: r1
 $ octok project rm shop
-error: project `shop` still has workspaces: feat-cart, feat-login, r1
+error: project `shop` still has workspaces: feat/cart, feat/login, r1
 remove them first with `octok rm <branch>`
 $ octok rm --force feat/cart
-removed workspace `feat-cart` from shop
+removed workspace `feat/cart` from shop
 ```
 
 ## Dev changes
@@ -322,7 +322,7 @@ $ octok branch feat/y
 error: the dev changes of `shop-backend` no longer apply to: main.py
 The branch changed the same lines, or lacks those files. `--allow-stale-dev` creates the workspace with those files as they are in git: make the dev changes again there, then run `octok dev save`.
 $ octok branch feat/y --allow-stale-dev
-created workspace `feat-y` in shop
+created workspace `feat/y` in shop
 /Users/you/.octotask/workspaces/shop/feat-y
 $ octok dev save --file nope --branch feat/login
 error: no checkout has the file `nope`
@@ -448,11 +448,11 @@ repos:
   shop-agent (agent)        staging  a1ea388  Tune the prompt (3 days ago)
 
 workspaces:
-  feat-login  /Users/you/.octotask/workspaces/shop/feat-login
+  feat/login  /Users/you/.octotask/workspaces/shop/feat-login
     shop-backend (backend)    feat/login  ec75932  Add login endpoint (3 hours ago)  [not on the remote]
     shop-frontend (frontend)  feat/login  1695c74  Add login form (4 hours ago)
     shop-agent (agent)        no worktree: add it with `octok checkout feat/login`
-  feat-y  /Users/you/.octotask/workspaces/shop/feat-y
+  feat/y  /Users/you/.octotask/workspaces/shop/feat-y
     shop-backend (backend)    feat/y  640a73a  Change the port (10 minutes ago)  [not on the remote]
     shop-frontend (frontend)  feat/y  1ec5189  Add cart page (2 days ago)  [not on the remote]
     shop-agent (agent)        feat/y  a1ea388  Tune the prompt (3 days ago)  [not on the remote]

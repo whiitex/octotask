@@ -4,10 +4,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::workspace::{locate_workspace, workspace_name};
+use super::workspace::{locate_workspace, shown_branch, workspace_name};
 use crate::adapters::Files;
 use crate::utils::write_atomic;
-use crate::{Error, Git, Home, Location, Result};
+use crate::{Error, Git, Home, Location, Registry, Result};
 
 /// The workspace a session of a coding agent works in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,25 +57,25 @@ pub(super) fn forget_sessions(home: &Home, project: &str, workspace: Option<&str
     Ok(())
 }
 
-/// The branch is the one of the checkouts that names the workspace, else the name itself.
+/// The branch is the one saved for a review, else the one of the checkouts that names the
+/// workspace, else the name itself.
 fn workspace_of_dir(home: &Home, dir: &Path) -> Result<Option<SessionWorkspace>> {
     let Some((project, name)) = locate_workspace(home, dir) else {
         return Ok(None);
     };
     let folder = home.workspace_dir(&project, &name);
-    let branch = Files::new(&Location::Local)
+    let checked_out = Files::new(&Location::Local)
         .entries(&folder)?
         .into_iter()
         .filter(|entry| entry.is_dir)
         .filter_map(|entry| {
             let git = Git::at(&Location::Local, folder.join(entry.name));
             git.current_branch().ok().flatten()
-        })
-        .find(|branch| workspace_name(branch) == name);
-    Ok(Some(SessionWorkspace {
-        project,
-        branch: branch.unwrap_or(name),
-    }))
+        });
+    // A project file that cannot be read still leaves the checkouts to look at.
+    let settings = Registry::new(home.clone()).load_project(&project).ok();
+    let branch = shown_branch(settings.as_ref(), &name, checked_out);
+    Ok(Some(SessionWorkspace { project, branch }))
 }
 
 fn read_session(path: &Path) -> Result<Option<SessionWorkspace>> {

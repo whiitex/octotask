@@ -66,7 +66,7 @@ $ octok dev show
 shop-backend (backend)
   no dev changes
 $ octok branch feat/cart
-created workspace `feat-cart` in shop
+created workspace `feat/cart` in shop
 /Users/you/.octotask/workspaces/shop/feat-cart
 $ cd "$OCTOTASK_HOME/workspaces/shop/feat-cart/shop-backend"
 $ cat main.py
@@ -125,7 +125,7 @@ error: not inside a workspace: pass its branch, as in `octok dev save --branch <
 
 ```console
 $ octok branch feat/search
-created workspace `feat-search` in shop
+created workspace `feat/search` in shop
 /Users/you/.octotask/workspaces/shop/feat-search
 $ cd "$OCTOTASK_HOME/workspaces/shop/feat-search/shop-backend"
 $ cat main.py
@@ -220,7 +220,7 @@ $ octok checkout feat/port
 error: the dev changes of `shop-backend` no longer apply to: main.py
 The branch changed the same lines, or lacks those files. `--allow-stale-dev` creates the workspace with those files as they are in git: make the dev changes again there, then run `octok dev save`.
 $ octok checkout feat/port --allow-stale-dev
-created workspace `feat-port` in shop
+created workspace `feat/port` in shop
   branch from the remote: shop-backend
 /Users/you/.octotask/workspaces/shop/feat-port
 $ cd "$OCTOTASK_HOME/workspaces/shop/feat-port/shop-backend"
@@ -270,7 +270,7 @@ $ octok dev save backend --branch feat/port
 shop-backend (backend)
   no dev changes
 $ octok rm feat/port
-removed workspace `feat-port` from shop
+removed workspace `feat/port` from shop
 ```
 
 ## Related pages

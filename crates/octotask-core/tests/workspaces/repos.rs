@@ -268,7 +268,7 @@ fn unregister_repo_used_by_a_workspace_is_refused() {
     let err = unregister_repo(&fx.registry(), PROJECT, "frontend").unwrap_err();
 
     assert!(
-        matches!(&err, Error::RepoInUse { workspaces, .. } if workspaces == &["feat-login"]),
+        matches!(&err, Error::RepoInUse { workspaces, .. } if workspaces == &["feat/login"]),
         "{err:?}"
     );
     assert!(fx.project().repos.contains_key("frontend"));

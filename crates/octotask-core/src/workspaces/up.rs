@@ -15,7 +15,9 @@ use indexmap::IndexMap;
 use super::log_files::LogFiles;
 use super::ports::choose_ports;
 use super::runs::{Outcome, RepoStart, RunLog, plain_text};
-use super::workspace::{Member, chosen_keys, members_of_existing, only_chosen};
+use super::workspace::{
+    Member, chosen_keys, members_of_existing, only_chosen, shown_branch, workspace_name,
+};
 use crate::adapters::{Commands, Lifeline, Step, Supervised, require_rsync, supervise};
 use crate::{Error, Home, Project, Repo, Result};
 
@@ -124,17 +126,18 @@ pub struct Force {
     pub build: bool,
 }
 
-/// Starts the repos of the workspace in their checkouts, each with its `run` command
+/// Starts the repos of the workspace of `branch` in their checkouts, each with its `run` command
 /// after the setup and the build that are due. `repos` are keys or aliases: none means every
 /// repo that has a `run` command. Nothing is started unless every one of them can be.
 pub fn start_workspace(
     home: &Home,
     project: &Project,
-    workspace: &str,
+    branch: &str,
     repos: &[&str],
     force: Force,
 ) -> Result<Running> {
-    let mut to_run = repos_to_run(home, project, workspace, repos, force)?;
+    let mut to_run = repos_to_run(home, project, branch, repos, force)?;
+    let workspace = &workspace_name(branch);
     let readers: Vec<_> = to_run
         .iter()
         .map(|(member, _)| (member.key, &member.location))
@@ -145,7 +148,9 @@ pub fn start_workspace(
     }
     let log_files = start_log_files(&to_run)?;
     let starts = repo_starts(&to_run)?;
-    let log = RunLog::create(home, &project.name, workspace, &starts, &chosen.ports)?;
+    let checked_out = starts.iter().filter_map(|start| start.branch.clone());
+    let branch = shown_branch(Some(project), branch, checked_out);
+    let log = RunLog::create(home, &project.name, &branch, &starts, &chosen.ports)?;
     // The run folder now says which ports are taken.
     drop(chosen);
     let (sender, messages) = mpsc::channel();
@@ -294,11 +299,12 @@ impl Stopper {
 fn repos_to_run<'a>(
     home: &Home,
     project: &'a Project,
-    workspace: &str,
+    branch: &str,
     repos: &[&str],
     force: Force,
 ) -> Result<Vec<(Member<'a>, Commands<'a>)>> {
-    let members = members_of_existing(home, project, workspace)?;
+    let members = members_of_existing(home, project, branch)?;
+    let workspace = &workspace_name(branch);
     let chosen = chosen_keys(project, repos)?;
     for key in chosen.iter().flatten() {
         if project.effective_run(key, workspace).is_none() {
@@ -310,7 +316,7 @@ fn repos_to_run<'a>(
         let Some(run) = project.effective_run(member.key, workspace) else {
             continue;
         };
-        member.require_worktree(workspace)?;
+        member.require_worktree(branch)?;
         let commands = Commands {
             run,
             setup: setup_step(member.repo, force.setup),
@@ -320,9 +326,9 @@ fn repos_to_run<'a>(
         to_run.push((member, commands));
     }
     if to_run.is_empty() {
-        return Err(Error::NothingToRun(workspace.to_string()));
+        return Err(Error::NothingToRun(branch.to_string()));
     }
-    refuse_nothing_to_force(workspace, &to_run, force)?;
+    refuse_nothing_to_force(branch, &to_run, force)?;
     Ok(to_run)
 }
 
@@ -348,7 +354,7 @@ fn build_step(repo: &Repo, forced: bool) -> Option<Step<'_>> {
 
 /// `--setup` and `--build` need a repo to start with that command.
 fn refuse_nothing_to_force(
-    workspace: &str,
+    branch: &str,
     to_run: &[(Member, Commands)],
     force: Force,
 ) -> Result<()> {
@@ -367,7 +373,7 @@ fn refuse_nothing_to_force(
     ];
     match steps.into_iter().find(|(_, forced, has)| *forced && !has) {
         Some((step, ..)) => Err(Error::NothingToForce {
-            workspace: workspace.to_string(),
+            workspace: branch.to_string(),
             step,
         }),
         None => Ok(()),

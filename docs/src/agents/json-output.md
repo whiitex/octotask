@@ -23,7 +23,7 @@ Every command of `octok` accepts `--json`, before or after the command.
 | Name | Meaning |
 |---|---|
 | `project` | The name of the project. |
-| `workspace` | The name of the workspace: its branch with every `/` turned into `-`. `feat/login` gives `feat-login`. |
+| `workspace` | The name of the folder of the workspace: its branch with every `/` turned into `-`. `feat/login` gives `feat-login`. |
 | `repos` | A list with one entry per repository, in the order of the project. |
 | `key` | The key of a repository, in an entry of `repos`. |
 | `path` | A folder. On another machine it is written `<host>:<path>`, for example `api-dev-1:/home/ubuntu/.octotask/workspaces/shop/feat-login/backend`. |
@@ -51,7 +51,7 @@ The same with and without `--json`.
 ## Failures
 
 ```json
-{"schema":1,"error":{"code":"workspace_has_work","message":"workspace `feat-login` has work that would be lost:\n  backend: 1 unpushed commit on `feat/login`\nremove it anyway with `octok rm --force <branch>`","workspace":"feat-login","reasons":["backend: 1 unpushed commit on `feat/login`"]}}
+{"schema":1,"error":{"code":"workspace_has_work","message":"workspace `feat/login` has work that would be lost:\n  backend: 1 unpushed commit on `feat/login`\nremove it anyway with `octok rm --force <branch>`","workspace":"feat-login","reasons":["backend: 1 unpushed commit on `feat/login`"]}}
 ```
 
 - **`code`** never changes for a kind of error: decide on it, not on the message.
@@ -301,7 +301,7 @@ One document per line, until every repository has ended.
 ### `octok status --services`
 
 ```json
-{"schema":1,"runs":[{"run":"20261211-101500","project":"shop","workspace":"feat-cart","started":"2026-12-11T10:15:00+01:00","stopped":null,"ended":null,"ports":{"backend":9100},"repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","port":9100,"head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":[],"ended":null,"outcome":null,"code":null,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500/repos/shop-backend/terminal.log","files":null}],"state":"running","path":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500"}]}
+{"schema":1,"runs":[{"run":"20261211-101500","project":"shop","workspace":"feat-cart","branch":"feat/cart","started":"2026-12-11T10:15:00+01:00","stopped":null,"ended":null,"ports":{"backend":9100},"repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/cart","port":9100,"head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":[],"ended":null,"outcome":null,"code":null,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500/repos/shop-backend/terminal.log","files":null}],"state":"running","path":"/Users/you/.octotask/logs/shop/feat-cart/20261211-101500"}]}
 ```
 
 `runs` lists every `octok up` running now, of every project, each one as the document of [`octok logs`](#octok-logs); `[]` when none runs.
@@ -311,12 +311,13 @@ One document per line, until every repository has ended.
 One document, the summary of the run: it names the logs and never holds them.
 
 ```json
-{"schema":1,"run":"20261129-153012","project":"shop","workspace":"feat-login","started":"2026-11-29T15:30:12+01:00","stopped":null,"ended":"2026-11-29T15:30:14+01:00","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/login","port":9005,"head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":["logs"],"ended":"2026-11-29T15:30:14+01:00","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/terminal.log","files":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/files"}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
+{"schema":1,"run":"20261129-153012","project":"shop","workspace":"feat-login","branch":"feat/login","started":"2026-11-29T15:30:12+01:00","stopped":null,"ended":"2026-11-29T15:30:14+01:00","repos":[{"key":"shop-backend","alias":"backend","location":"local","branch":"feat/login","port":9005,"head":"ec75932c1d07a2b5f0e86d64a3c1f5e8b9d7a6f4","logs":["logs"],"ended":"2026-11-29T15:30:14+01:00","outcome":"failed","code":2,"signal":null,"terminal":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/terminal.log","files":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012/repos/shop-backend/files"}],"state":"ended","path":"/Users/you/.octotask/logs/shop/feat-login/20261129-153012"}
 ```
 
 | Field | Meaning |
 |---|---|
 | `run` | The id of the run, the name of its folder. |
+| `branch` | The branch of the workspace, `null` in a run of an older `octok`. |
 | `started`, `ended` | When the run started and ended, with the local offset; `ended` is `null` until every repository has ended. |
 | `stopped` | When a stop was asked, or `null`. |
 | `state` | `running` while `octok up` runs, `ended`, or `interrupted` when `octok up` was killed before the end, or could not write the end. |
