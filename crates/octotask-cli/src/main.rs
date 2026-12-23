@@ -1,3 +1,4 @@
+mod controls;
 mod docs;
 mod prompts;
 mod theme;
@@ -6,19 +7,16 @@ mod widgets;
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use octotask_core::{
     Editor, Error, Force, Gh, Git, Home, Location, NewRepo, NewWorkspace, OriginBranches, Outcome,
     Panes, Placement, Project, PullRequest, Registry, RepoChanges, Result, Running,
-    SessionWorkspace, Ssh, Stopper, Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch,
+    SessionWorkspace, Ssh, Terminal, UpEvent, WorkspaceRepoChanges, check_remote_branch,
     checkout_workspace, create_workspace, dev_changes, fetch_repos, find_run, live_runs,
     live_runs_of, open_panes, open_workspace, pull_workspace, register_repo, remember_session,
     remove_project, remove_workspace, remove_workspace_and_logs, resolve_location,
@@ -28,19 +26,19 @@ use octotask_core::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-use signal_hook::iterator::Signals;
 
+use controls::{Controls, Keys, Request};
 use prompts::{
     DEFAULT_BASE, RepoSettings, ask_location, ask_placement, ask_project_base, ask_repo_base,
     ask_repo_settings, ask_what_to_review,
 };
+use theme::keys_line;
 use utils::{
     Output, ProjectConfig, ProjectDocument, RepoConfig, RepoDocument, Report, parse_placement,
     placement_from, ports_text, print_dev_changes, print_fetch_report, print_open_report,
     print_projects, print_pull_report, print_repos, print_run, print_service_addresses,
     print_services, print_status, print_up_event, print_usage_failure, print_workspace, print_yaml,
-    repo_label, report_exit_code, run_document,
+    repo_label, report_exit_code, run_document, service_rows,
 };
 use widgets::Spinner;
 
@@ -130,7 +128,8 @@ enum Command {
     ///
     /// In WezTerm and Ghostty each repo is shown in a pane of its own. Elsewhere every line
     /// a repo prints is shown with the name of the repo in front. A repo without a `run`
-    /// command is not started.
+    /// command is not started. At a terminal, `r` stops them all and starts them again,
+    /// and `s` shows where each one runs.
     Up {
         /// Keys or aliases of the repos to start (defaults to every repo with a `run` command)
         repos: Vec<String>,
@@ -1345,10 +1344,8 @@ fn pull(
     Ok(report_exit_code(&report.repos))
 }
 
-/// Stays attached until every command has ended. Ctrl-C stops them all.
-///
-/// With `--json` every event is a document on its own line, after one that says what started.
-/// With panes, this terminal shows only what octok says about the repos.
+/// Stays attached until every command has ended. Ctrl-C stops them all, and at a terminal `r`
+/// stops them and starts them again, as the same command line would.
 fn up(
     registry: &Registry,
     explicit_project: Option<&str>,
@@ -1360,10 +1357,52 @@ fn up(
 ) -> Result<ExitCode> {
     let usage = "octok up --branch <branch>";
     let (project_name, branch) = target_workspace(registry, explicit_project, branch, usage)?;
-    let project = registry.load_project(&project_name)?;
-    let running = start_workspace(registry.home(), &project, &branch, &as_strs(repos), force)?;
-    let interrupted = stop_on_signal(running.stopper());
+    let start = || {
+        let project = registry.load_project(&project_name)?;
+        start_workspace(registry.home(), &project, &branch, &as_strs(repos), force)
+    };
+    let mut running = start()?;
+    let controls = Controls::listen_to_signals();
     remember_claude_session(registry.home(), &project_name, &branch);
+    loop {
+        let home = registry.home();
+        let ended = follow_run(
+            home,
+            running,
+            &project_name,
+            &branch,
+            &controls,
+            inline,
+            out,
+        );
+        if let Some(exit_code) = ended {
+            return Ok(exit_code);
+        }
+        running = match start() {
+            // The Ctrl-C that asked for the stop also reached the commands of the start.
+            Err(_) if controls.take_request() == Some(Request::Stop) => {
+                return Ok(ExitCode::from(INTERRUPTED));
+            }
+            started => started?,
+        };
+    }
+}
+
+/// Shows a run until its commands have ended, and returns the exit code of octok, or `None`
+/// when the user asked for a restart.
+///
+/// With `--json` every event is a document on its own line, after one that says what started.
+/// With panes, this terminal shows only what octok says about the repos.
+fn follow_run(
+    home: &Home,
+    running: Running,
+    project_name: &str,
+    branch: &str,
+    controls: &Controls,
+    inline: bool,
+    out: Output,
+) -> Option<ExitCode> {
+    controls.follow(running.stopper());
     let labels = running.labels();
     // First, so the lines below are printed at the width the panes leave: WezTerm loses text
     // when it rewraps the lines of a pane that shrinks.
@@ -1375,7 +1414,7 @@ fn up(
     let started = json!({
         "event": "started",
         "project": project_name,
-        "workspace": workspace_name(&branch),
+        "workspace": workspace_name(branch),
         "repos": running.started().collect::<Vec<_>>(),
         "ports": running.ports(),
         "logs": running.logs(),
@@ -1386,6 +1425,18 @@ fn up(
             eprintln!("ports: {}", ports_text(running.ports()));
         }
     });
+    let show_status = {
+        let (home, workspace) = (home.clone(), workspace_name(branch));
+        let (project, logs) = (project_name.to_string(), running.logs().to_path_buf());
+        move || print_run_status(&home, &project, &workspace, &logs)
+    };
+    let keys = out
+        .may_ask()
+        .then(|| Keys::listen(controls, show_status))
+        .flatten();
+    if keys.is_some() {
+        eprint!("{}", keys_line(&["r restart", "s status"]));
+    }
     let mut failed = Vec::new();
     let all_succeeded = running.wait(|event| {
         if let UpEvent::Exited {
@@ -1400,22 +1451,33 @@ fn up(
             out.result(&event, |event| print_up_event(&labels, *event));
         }
     });
-    let interrupted = interrupted.load(Ordering::SeqCst);
+    drop(keys);
+    let request = controls.take_request();
     if let Some(panes) = panes {
         // After a stop nothing is left to read: the panes of the failed repos stay only otherwise.
-        let keep_open: Vec<&str> = match interrupted {
-            true => Vec::new(),
-            false => failed.iter().map(String::as_str).collect(),
+        let keep_open: Vec<&str> = match request {
+            Some(_) => Vec::new(),
+            None => failed.iter().map(String::as_str).collect(),
         };
         panes.close(&keep_open);
     }
-    Ok(if interrupted {
-        ExitCode::from(INTERRUPTED)
-    } else if all_succeeded {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    match request {
+        Some(Request::Restart) => None,
+        Some(Request::Stop) => Some(ExitCode::from(INTERRUPTED)),
+        None if all_succeeded => Some(ExitCode::SUCCESS),
+        None => Some(ExitCode::FAILURE),
+    }
+}
+
+/// Says on stderr where each repo of the run in the folder `logs` runs, or how it ended.
+fn print_run_status(home: &Home, project: &str, workspace: &str, logs: &Path) {
+    let runs = live_runs_of(home, project, workspace);
+    match runs.map(|runs| runs.into_iter().find(|run| run.path == logs)) {
+        // In one write, so that no line of a repo comes between the rows.
+        Ok(Some(run)) => eprint!("{}", service_rows(&run)),
+        Ok(None) => eprintln!("warning: the run folder {} is gone", logs.display()),
+        Err(error) => eprintln!("warning: {error}"),
+    }
 }
 
 /// A pane per repo, when octok shows text in a terminal that can open them.
@@ -1506,26 +1568,6 @@ fn statusline(home: &Home, out: Output) -> Result<()> {
         }
     });
     Ok(())
-}
-
-/// Asks for a stop at Ctrl-C, and when octok is told to end or loses its terminal.
-/// Returns the flag that says whether that happened.
-fn stop_on_signal(stopper: Stopper) -> Arc<AtomicBool> {
-    let interrupted = Arc::new(AtomicBool::new(false));
-    let mut signals =
-        Signals::new([SIGINT, SIGTERM, SIGHUP]).expect("signal handlers can be installed");
-    let flag = Arc::clone(&interrupted);
-    thread::spawn(move || {
-        for _signal in signals.forever() {
-            let first = !flag.swap(true, Ordering::SeqCst);
-            stopper.stop();
-            if first {
-                // The terminal may be the thing that just went away.
-                let _ = writeln!(io::stderr(), "stopping...");
-            }
-        }
-    });
-    interrupted
 }
 
 /// Project and branch of the workspace a command acts on: `branch`, else the one of the

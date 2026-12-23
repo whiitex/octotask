@@ -329,6 +329,7 @@ Start the repos of a workspace, each with its `run` command, until Ctrl-C
 In WezTerm and Ghostty each repo is shown in a pane of its own.
 Elsewhere every line a repo prints is shown with the name of the repo in front.
 A repo without a `run` command is not started.
+At a terminal, `r` stops them all and starts them again, and `s` shows where each one runs.
 
 ```text
 Usage: octok up [OPTIONS] [REPOS]...
