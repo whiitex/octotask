@@ -4475,6 +4475,246 @@ fn up_stops_every_command_on_ctrl_c_at_a_terminal() {
 }
 
 #[test]
+fn r_at_the_terminal_of_up_stops_every_command_and_starts_it_again() {
+    let sleeping = Sleeping::here();
+
+    let mut terminal = sleeping.env.terminal(&["up", "--branch", "feat/login"]);
+    expect(&mut terminal, "r restart · s status\r\n");
+    expect(&mut terminal, "frontend | ready");
+    let first_sleep = fs::read_to_string(&sleeping.pid_file).unwrap();
+    let first_run = last_run_dir(&sleeping.env);
+    press(&mut terminal, &["r"]);
+    expect(&mut terminal, "restarting...");
+    expect(&mut terminal, "frontend | stopped");
+    expect(&mut terminal, "r restart · s status\r\n");
+    expect(&mut terminal, "frontend | ready");
+
+    assert_ne!(fs::read_to_string(&sleeping.pid_file).unwrap(), first_sleep);
+    assert_ne!(last_run_dir(&sleeping.env), first_run);
+    terminal.send_control('c').unwrap();
+    let (code, printed) = finish_with_code(terminal);
+    assert_eq!(code, 130, "{printed}");
+    assert!(printed.contains("frontend | stopped"), "{printed}");
+    sleeping.assert_stopped();
+}
+
+#[test]
+fn r_builds_again_only_when_the_inputs_changed_and_reads_the_project_again() {
+    let sleeping = Sleeping::here();
+    let set = ["repo", "set", "frontend", "--build", "echo building"];
+    sleeping
+        .env
+        .octok(&set)
+        .args(["--build-inputs", "page.txt"])
+        .assert()
+        .success();
+    let page = sleeping.pid_file.with_file_name("page.txt");
+
+    let mut terminal = sleeping.env.terminal(&["up", "--branch", "feat/login"]);
+    let built = expect(&mut terminal, "frontend | ready");
+    press(&mut terminal, &["r"]);
+    let unchanged = expect(&mut terminal, "frontend | ready");
+    fs::write(page, "new").unwrap();
+    press(&mut terminal, &["r"]);
+    let changed = expect(&mut terminal, "frontend | ready");
+    let run = format!("echo from the new command; {SLEEP_IN_BACKGROUND}");
+    sleeping
+        .env
+        .octok(&["repo", "set", "frontend", "--run", &run])
+        .assert()
+        .success();
+    press(&mut terminal, &["r"]);
+    let edited = expect(&mut terminal, "frontend | ready");
+
+    assert!(built.contains("frontend | building"), "{built}");
+    assert!(!unchanged.contains("frontend | building"), "{unchanged}");
+    assert!(changed.contains("frontend | building"), "{changed}");
+    assert!(
+        edited.contains("frontend | from the new command"),
+        "{edited}"
+    );
+    terminal.send_control('c').unwrap();
+    finish_with_code(terminal);
+}
+
+#[test]
+fn r_repeats_the_setup_and_the_build_that_the_command_line_forces() {
+    let sleeping = Sleeping::here();
+    let set = ["repo", "set", "frontend", "--setup", "echo installing"];
+    sleeping
+        .env
+        .octok(&set)
+        .args(["--build", "echo building", "--build-inputs", "page.txt"])
+        .assert()
+        .success();
+
+    let mut terminal =
+        sleeping
+            .env
+            .terminal(&["up", "--branch", "feat/login", "--setup", "--build"]);
+    expect(&mut terminal, "frontend | ready");
+    press(&mut terminal, &["r"]);
+    let restarted = expect(&mut terminal, "frontend | ready");
+
+    assert!(restarted.contains("frontend | installing"), "{restarted}");
+    assert!(restarted.contains("frontend | building"), "{restarted}");
+    terminal.send_control('c').unwrap();
+    finish_with_code(terminal);
+}
+
+#[test]
+fn s_shows_where_the_repos_of_this_up_run_and_of_no_other() {
+    let env = Env::with_repos(&["frontend", "backend", "docs"]);
+    for (repo, run, port) in [
+        ("frontend", SLEEP_IN_BACKGROUND, "PORT=3000"),
+        ("backend", "exit 3", "PORT=9005"),
+        ("docs", SLEEP_IN_BACKGROUND, "PORT=4000"),
+    ] {
+        env.octok(&["repo", "set", repo, "--run", run, "--env", port])
+            .assert()
+            .success();
+    }
+    env.octok(&["branch", "feat/login"]).assert().success();
+    let mut other = Up::start_with(&env, &["up", "docs", "--branch", "feat/login"]);
+    other.wait_for_line("docs | ready");
+
+    let mut terminal = env.terminal(&["up", "frontend", "backend", "--branch", "feat/login"]);
+    expect(&mut terminal, "backend  | ended (exit status: 3)");
+    press(&mut terminal, &["s"]);
+    expect(&mut terminal, "[deeptree]  feat/login\r\n");
+    let rows = expect(&mut terminal, "failed (exit code 3)\r\n");
+    assert_eq!(
+        rows,
+        "  frontend  local  running               localhost:3000\r\n  backend   local  "
+    );
+    terminal.send_control('c').unwrap();
+    let (code, printed) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{printed}");
+    assert!(!printed.contains("docs"), "{printed}");
+    assert!(printed.contains("frontend | stopped"), "{printed}");
+    other.signal("-INT");
+    other.finish();
+}
+
+#[test]
+fn ctrl_c_during_a_restart_ends_up() {
+    let env = Env::with_repos(&["frontend"]);
+    let run = "trap 'sleep 1; exit' TERM; echo ready; while :; do sleep 0.1; done";
+    env.octok(&["repo", "set", "frontend", "--run", run])
+        .assert()
+        .success();
+    env.octok(&["branch", "feat/login"]).assert().success();
+
+    let mut terminal = env.terminal(&["up", "--branch", "feat/login"]);
+    expect(&mut terminal, "frontend | ready");
+    press(&mut terminal, &["r"]);
+    expect(&mut terminal, "restarting...");
+    terminal.send_control('c').unwrap();
+    let (code, printed) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{printed}");
+    assert!(printed.contains("stopping..."), "{printed}");
+    assert!(!printed.contains("ready"), "{printed}");
+}
+
+#[test]
+fn a_restart_that_cannot_start_ends_up_with_the_error() {
+    let sleeping = Sleeping::here();
+
+    let mut terminal = sleeping.env.terminal(&["up", "--branch", "feat/login"]);
+    expect(&mut terminal, "frontend | ready");
+    sleeping
+        .env
+        .octok(&["repo", "set", "frontend", "--no-run"])
+        .assert()
+        .success();
+    press(&mut terminal, &["r"]);
+    let (code, printed) = finish_with_code(terminal);
+
+    assert_eq!(code, 3, "{printed}");
+    assert!(printed.contains("frontend | stopped"), "{printed}");
+    assert!(printed.contains("error: no repo of workspace"), "{printed}");
+    sleeping.assert_stopped();
+}
+
+/// Runs `octok up` from the shell `script`, as its arguments, at a terminal.
+fn up_from_a_script(env: &Env, script: &str) -> PtySession {
+    up_from_a_shell(env, &["sh", "-c", script, "sh"])
+}
+
+/// Runs `shell` at a terminal, with the command line of `octok up` as its last arguments.
+fn up_from_a_shell(env: &Env, shell: &[&str]) -> PtySession {
+    let octok = env.terminal_command(&["up", "--branch", "feat/login"]);
+    let (program, args) = shell.split_first().unwrap();
+    let mut shell = Command::new(program);
+    shell.args(args);
+    shell.arg(octok.get_program()).args(octok.get_args());
+    for (name, value) in octok.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    if let Some(dir) = octok.get_current_dir() {
+        shell.current_dir(dir);
+    }
+    spawn_command(shell, Some(TERMINAL_TIMEOUT_MS)).unwrap()
+}
+
+#[test]
+fn up_leaves_the_terminal_as_it_was() {
+    let sleeping = Sleeping::here();
+
+    // macOS sets `pendin` itself when a terminal goes back to whole lines, until the next read.
+    let script = r#"trap : INT; settings() { stty -a | sed 's/-*pendin//'; }
+        before=$(settings); "$@"; [ "$before" = "$(settings)" ] && echo same"#;
+    let mut terminal = up_from_a_script(&sleeping.env, script);
+    expect(&mut terminal, "frontend | ready");
+    terminal.send_control('c').unwrap();
+    let (code, printed) = finish_with_code(terminal);
+
+    assert_eq!(code, 0, "{printed}");
+    assert!(printed.contains("same"), "{printed}");
+}
+
+#[test]
+fn r_works_again_after_a_shell_suspended_up() {
+    let sleeping = Sleeping::here();
+
+    // An interactive shell takes its own settings back, and leaves them at `fg`.
+    let shell = ["bash", "--noprofile", "--norc", "-i", "-s"];
+    let mut terminal = up_from_a_shell(&sleeping.env, &shell);
+    press(&mut terminal, &["\"$@\"\n"]);
+    expect(&mut terminal, "frontend | ready");
+    terminal.send_control('z').unwrap();
+    expect(&mut terminal, "Stopped");
+    press(&mut terminal, &["fg\n"]);
+    thread::sleep(Duration::from_secs(1));
+    press(&mut terminal, &["r"]);
+    expect(&mut terminal, "restarting...");
+    expect(&mut terminal, "frontend | ready");
+    terminal.send_control('c').unwrap();
+    expect(&mut terminal, "frontend | stopped");
+    press(&mut terminal, &["exit\n"]);
+    terminal.exp_eof().unwrap();
+
+    sleeping.assert_stopped();
+}
+
+#[test]
+fn up_in_the_background_of_a_shell_leaves_the_terminal_alone() {
+    let env = env_with_two_printing_repos(0);
+
+    let script = r#"set -m; "$@" & wait $!; echo "ended with $?""#;
+    let printed = finish(up_from_a_script(&env, script));
+
+    assert!(printed.contains("frontend | from-frontend"), "{printed}");
+    assert!(printed.contains("ended with 0"), "{printed}");
+    assert!(!printed.contains("r restart"), "{printed}");
+}
+
+#[test]
 fn the_commands_stop_when_octok_is_killed() {
     Sleeping::here().assert_stopped_when_octok_is_killed();
 }
@@ -4785,6 +5025,40 @@ fn up_in_wezterm_closes_every_pane_after_ctrl_c() {
         ]
     );
     sleeping.assert_stopped();
+}
+
+#[test]
+fn r_in_wezterm_opens_new_panes_in_place_of_the_old_ones() {
+    let sleeping = Sleeping::here();
+    let wait_for_the_sleep = || {
+        while !sleeping.pid_file.exists() {
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    let mut terminal = sleeping
+        .env
+        .terminal_with(IN_WEZTERM, &["up", "--branch", "feat/login"]);
+    expect(&mut terminal, "r restart");
+    wait_for_the_sleep();
+    fs::remove_file(&sleeping.pid_file).unwrap();
+    press(&mut terminal, &["r"]);
+    expect(&mut terminal, "r restart");
+    wait_for_the_sleep();
+    terminal.send_control('c').unwrap();
+    let (code, printed) = finish_with_code(terminal);
+
+    assert_eq!(code, 130, "{printed}");
+    let calls = wezterm_heads(&sleeping.env, 4);
+    let panes: Vec<&String> = calls
+        .iter()
+        .filter(|call| !call.contains("activate-pane"))
+        .collect();
+    assert_eq!(panes.len(), 4, "{calls:?}");
+    assert!(panes[0].starts_with("cli split-pane"), "{calls:?}");
+    assert_eq!(panes[1], "cli kill-pane --pane-id 101");
+    assert!(panes[2].starts_with("cli split-pane"), "{calls:?}");
+    assert_eq!(panes[3], "cli kill-pane --pane-id 102");
 }
 
 #[test]

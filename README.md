@@ -177,6 +177,7 @@ octok logs
 ```
 
 Every repository with a run command starts in its checkout, after its setup and build commands, and `Ctrl-C` stops them all.
+At a terminal, `r` stops them and starts them again, with the setup and the build that the changes made due, and `s` shows the machine and the port of each one.
 A setup or a build with inputs runs only when its command, its env values or the files under its inputs changed since its last success, when its check fails, and for a build after a setup that ran.
 A setup without inputs runs until it succeeds once and again when its command changes, a build without inputs or a check runs every time, and `octok up --setup` or `octok up --build` forces one.
 In WezTerm, and in Ghostty on macOS, each repository opens in a pane of its own on the right; elsewhere, with `--inline` or with `--json`, the output is shown together with the name in front.

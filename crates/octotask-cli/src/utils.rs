@@ -543,24 +543,21 @@ pub(crate) fn print_services(out: Output, runs: &[Run]) {
             println!("no `octok up` is running");
         }
         for run in runs {
-            print_service_rows(run);
+            print!("{}", service_rows(run));
         }
     });
 }
 
-fn print_service_rows(run: &Run) {
+/// The line of a run with its project and branch, then a row per repo with its address.
+pub(crate) fn service_rows(run: &Run) -> String {
     let summary = &run.summary;
     let mut other_ports = summary.ports.clone();
     other_ports.retain(|_, port| !summary.repos.iter().any(|repo| repo.port == Some(*port)));
-    match other_ports.is_empty() {
-        true => println!("[{}]  {}", summary.project, summary.shown_branch()),
-        false => println!(
-            "[{}]  {}  ports: {}",
-            summary.project,
-            summary.shown_branch(),
-            ports_text(&other_ports)
-        ),
+    let mut rows = format!("[{}]  {}", summary.project, summary.shown_branch());
+    if !other_ports.is_empty() {
+        rows += &format!("  ports: {}", ports_text(&other_ports));
     }
+    rows.push('\n');
     let labels: Vec<&str> = summary.repos.iter().map(RepoRun::label).collect();
     let states: Vec<String> = summary
         .repos
@@ -572,13 +569,14 @@ fn print_service_rows(run: &Run) {
     let state_width = max_width(states.iter().map(String::as_str));
     for ((repo, label), state) in summary.repos.iter().zip(labels).zip(states) {
         let location = &repo.location;
-        match address_of(repo) {
-            Some(address) => println!(
-                "  {label:label_width$}  {location:location_width$}  {state:state_width$}  {address}"
+        rows += &match address_of(repo) {
+            Some(address) => format!(
+                "  {label:label_width$}  {location:location_width$}  {state:state_width$}  {address}\n"
             ),
-            None => println!("  {label:label_width$}  {location:location_width$}  {state}"),
-        }
+            None => format!("  {label:label_width$}  {location:location_width$}  {state}\n"),
+        };
     }
+    rows
 }
 
 /// `<label>: <state>` for each repo of the runs of a workspace, `runs` being newest first:
