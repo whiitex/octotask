@@ -1,6 +1,6 @@
 # Running
 
-How `octok up` starts the repositories of a workspace together, shows their output in a pane per repository in WezTerm and Ghostty or in one stream elsewhere, and stops them all with `Ctrl-C`.
+How `octok up` starts the repositories of a workspace together, shows their output in a pane per repository in WezTerm and Ghostty or in one stream elsewhere, starts them again with `r`, shows where each one runs with `s` and stops them all with `Ctrl-C`.
 
 ## How to use it
 
@@ -12,9 +12,11 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 3. Give one workspace its own command or value with `--branch <branch>`, for example a different port.
 4. Start the workspace with `octok up`, from any folder inside it, or with `octok up --branch <branch>` from anywhere.
    In WezTerm and Ghostty each repository opens in a pane of its own, on the right.
-5. Stop everything with `Ctrl-C`, on every machine.
+5. Press `r` to restart everything, for example after a change that needs a new build.
+6. Press `s` to see where each repository runs, with its port.
+7. Stop everything with `Ctrl-C`, on every machine.
    Run a setup or a build again, even when nothing changed, with `octok up --setup` or `octok up --build`.
-6. See how each repository ended, and what it printed, with [`octok logs`](logs.md).
+8. See how each repository ended, and what it printed, with [`octok logs`](logs.md).
 
 ## Options
 
@@ -68,13 +70,13 @@ How `octok up` starts the repositories of a workspace together, shows their outp
   The panes and a terminal show the colors; `--json`, `timeline.log` and a stdout that is not a terminal get the lines without them.
   Without `script` on the machine of the repository, the commands print to `octok` directly, as without a terminal.
 - **Output:** without panes, each line has the repository in front, on stdout.
-  `octok`'s own lines, such as `stopping...` and how each repository ended, go to stderr.
+  `octok`'s own lines, such as `stopping...`, `restarting...` and how each repository ended, go to stderr.
   `--json` prints one event per line: see [JSON output](../agents/json-output.md#octok-up).
 - **Panes:** in WezTerm and Ghostty on macOS, when stdout is a terminal and without `--json` or `--inline`, each repository opens in a pane titled with its alias or key.
   The panes form one column on the right of the pane `octok up` runs in, in equal heights, and the focus stays where it was.
   That pane then shows only `octok`'s own lines.
   A pane follows the `terminal.log` of its repository, so its commands do not run in it: closing a pane stops nothing.
-  After a stop every pane closes; when the commands end by themselves, only the panes of the repositories that failed stay open, until `Ctrl-C` in them (in Ghostty, then any key).
+  After a stop or a restart every pane closes; when the commands end by themselves, only the panes of the repositories that failed stay open, until `Ctrl-C` in them (in Ghostty, then any key).
   If a pane cannot be opened, a `warning:` line says why and the output stays in one stream.
 - **Logs:** every run is saved on this machine, and `octok up` first prints `logs: <run folder>` on stderr.
   [`octok logs`](logs.md) reads the run folder.
@@ -82,6 +84,11 @@ How `octok up` starts the repositories of a workspace together, shows their outp
 - **Ending:** a command that ends does not stop the others, and `octok up` returns when all have ended.
   `Ctrl-C`, `SIGTERM` or `SIGHUP` send `SIGTERM` to every command and what it started, then `SIGKILL` after 10 seconds.
   No process is left behind, also on [another machine](locations.md), where a command stops by itself 30 seconds after losing `octok`.
+- **Restart:** `r` stops every command as `Ctrl-C` does, then does what the same `octok up` would do now, in a new run with its own logs and panes.
+  It reads the project again, runs the setups and the builds that are due, and forces them again if `--setup` or `--build` was given.
+  When it cannot start, `octok up` ends with the error.
+- **Status:** `s` prints on stderr the rows of [`octok status --services`](status.md#example-what-is-running), only for the repositories this `octok up` started.
+- **Keys:** press `r` and `s` in the pane `octok up` runs in: they work while the line `r restart · s status` is there, so not with `--json`, without a terminal or in the background of a shell.
 - **Ports:** a name declared with [`octok project set --port`](project.md) gets one port per run, the same in every value that reads `{{ ports.<name> }}`.
   `octok up` chooses only the names that the started repositories read, also through the values of other repositories.
   A running `octok up` of the same workspace shares its ports, so `octok up frontend` beside `octok up backend` calls the port the backend got.
@@ -176,13 +183,14 @@ frontend | Local: http://localhost:3000/
 ```text
 $ octok up --branch feat/cart
 logs: /Users/you/.octotask/logs/shop/feat-cart/20261129-153012
+  r restart · s status
 frontend | $ npm ci
 backend  | $ uv run main.py
 backend  | Uvicorn running on http://0.0.0.0:9006
 frontend | added 312 packages in 9s
 frontend | $ npm run dev -- --port 3000
 frontend | Local: http://localhost:3000/
-^Cstopping...
+stopping...
 backend  | stopped
 frontend | stopped
 $ echo $?
@@ -196,6 +204,29 @@ backend  | ended (exit status: 1)
 backend  | killed: it was still running 10 seconds after the stop
 ```
 
+## Example: restart after a change
+
+The frontend builds only when its inputs changed, and here a page did, so `r` builds it again and leaves its setup out:
+
+```text
+restarting...
+frontend | stopped
+logs: /Users/you/.octotask/logs/shop/feat-cart/20261129-154127
+  r restart · s status
+frontend | $ npm run build
+frontend | $ npm run start
+```
+
+## Example: where each repository runs
+
+`s` while the repositories run:
+
+```text
+[shop]  feat/cart
+  frontend  local                          running  localhost:3000
+  backend   api-dev-1:/home/you/.octotask  running  api-dev-1:9100
+```
+
 ## Example: a run in WezTerm
 
 The two repositories have their own panes, and the pane `octok up` runs in shows how they end:
@@ -206,7 +237,8 @@ The two repositories have their own panes, and the pane `octok up` runs in shows
 | logs: /Users/you/.octotas | $ npm run dev -- --port 3000             |
 | k/logs/shop/feat-cart/202 | Local: http://localhost:3000/            |
 | 61129-153012              |                                          |
-| ^Cstopping...             +------------------------------------------+
+|   r restart · s status    |                                          |
+| stopping...               +------------------------------------------+
 | backend  | stopped        | backend                                  |
 | frontend | stopped        | $ uv run main.py                         |
 |                           | Uvicorn running on http://0.0.0.0:9006   |

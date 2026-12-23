@@ -118,7 +118,7 @@ frontend | $ npm run dev -- --port 3000
 backend  | $ PORT=9005 uv run main.py
 backend  | Uvicorn running on http://0.0.0.0:9005
 frontend | Local: http://localhost:3000/
-^Cstopping...
+stopping...
 backend  | stopped
 frontend | stopped
 ```

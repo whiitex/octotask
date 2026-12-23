@@ -336,6 +336,12 @@ fn with_outcome(text: &str, separator: impl Display, outcome: impl Display) -> S
     wrapped(&glued, INDENT).replace(NO_BREAK, " ")
 }
 
+/// The dim line of the `keys` that work while octok runs.
+pub(crate) fn keys_line(keys: &[&str]) -> String {
+    let keys: Vec<String> = keys.iter().map(ToString::to_string).collect();
+    key_hint(&keys, "")
+}
+
 /// The dim key hint, then the scroll `message`, on rows that break only between keys.
 fn key_hint(keys: &[String], message: &str) -> String {
     let width = text_width(INDENT);
